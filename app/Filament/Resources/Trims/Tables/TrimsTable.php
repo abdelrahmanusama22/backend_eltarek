@@ -9,6 +9,7 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ExportAction;
+use Filament\Actions\ExportBulkAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -33,7 +34,6 @@ class TrimsTable
                     ->sortable(),
                 TextColumn::make('vehicle.year')
                     ->label('Year')
-                    ->numeric()
                     ->sortable(),
                 TextColumn::make('name')
                     ->label('Trim Name')
@@ -89,6 +89,9 @@ class TrimsTable
             ])
             ->bulkActions([
                 BulkActionGroup::make([
+                    ExportBulkAction::make()
+                        ->label('Export selected')
+                        ->exporter(TrimExporter::class),
                     DeleteBulkAction::make(),
                 ]),
             ])

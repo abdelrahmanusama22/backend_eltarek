@@ -16,6 +16,7 @@ use Illuminate\Validation\ValidationException;
 use League\Csv\Reader as CsvReader;
 use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use OpenSpout\Common\Entity\Row;
 use OpenSpout\Reader\XLSX\Reader;
 use OpenSpout\Writer\CSV\Writer;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -33,6 +34,7 @@ class ExcelImportAction extends ImportAction
                 ->acceptedFileTypes([
                     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     'application/vnd.ms-excel',
+                    'application/vnd.ms-excel.sheet.macroEnabled.12',
                     'text/csv',
                     'text/x-csv',
                     'application/csv',
@@ -54,37 +56,25 @@ class ExcelImportAction extends ImportAction
                         throw $exception;
                     }
 
-                    $csvStream = $this->getUploadedFileStream($state);
+                    $csvColumns = $this->readHeadersFromFile($state, $action);
 
-                    if (! $csvStream) {
+                    if (empty($csvColumns)) {
                         return;
                     }
 
-                    $csvReader = CsvReader::from($csvStream);
-
-                    if (filled($csvDelimiter = $this->getCsvDelimiter($csvReader))) {
-                        $csvReader->setDelimiter($csvDelimiter);
+                    $normalizedToOriginal = [];
+                    foreach ($csvColumns as $header) {
+                        $normalized = self::normalizeHeader($header);
+                        if ($normalized !== '' && ! isset($normalizedToOriginal[$normalized])) {
+                            $normalizedToOriginal[$normalized] = $header;
+                        }
                     }
+                    $normalizedValues = array_keys($normalizedToOriginal);
 
-                    $csvReader->setHeaderOffset($action->getHeaderOffset() ?? 0);
-
-                    $csvColumns = $csvReader->getHeader();
-
-                    $lowercaseCsvColumnValues = array_map(Str::lower(...), $csvColumns);
-                    $lowercaseCsvColumnKeys = array_combine(
-                        $lowercaseCsvColumnValues,
-                        $csvColumns,
-                    );
-
-                    $set('columnMap', array_reduce($action->getImporter()::getColumns(), function (array $carry, ImportColumn $column) use ($lowercaseCsvColumnKeys, $lowercaseCsvColumnValues) {
-                        $carry[$column->getName()] = $lowercaseCsvColumnKeys[
-                        Arr::first(
-                            array_intersect(
-                                $lowercaseCsvColumnValues,
-                                $column->getGuesses(),
-                            ),
-                        )
-                        ] ?? null;
+                    $set('columnMap', array_reduce($action->getImporter()::getColumns(), function (array $carry, ImportColumn $column) use ($normalizedToOriginal, $normalizedValues) {
+                        $normalizedGuesses = array_map(self::normalizeHeader(...), $column->getGuesses());
+                        $matched = Arr::first(array_intersect($normalizedValues, $normalizedGuesses));
+                        $carry[$column->getName()] = $matched !== null ? $normalizedToOriginal[$matched] : null;
 
                         return $carry;
                     }, []));
@@ -103,21 +93,12 @@ class ExcelImportAction extends ImportAction
                         return [];
                     }
 
-                    $csvStream = $this->getUploadedFileStream($csvFile);
+                    $csvColumns = $this->readHeadersFromFile($csvFile, $action);
 
-                    if (! $csvStream) {
+                    if (empty($csvColumns)) {
                         return [];
                     }
 
-                    $csvReader = CsvReader::from($csvStream);
-
-                    if (filled($csvDelimiter = $this->getCsvDelimiter($csvReader))) {
-                        $csvReader->setDelimiter($csvDelimiter);
-                    }
-
-                    $csvReader->setHeaderOffset($action->getHeaderOffset() ?? 0);
-
-                    $csvColumns = $csvReader->getHeader();
                     $csvColumnOptions = array_combine($csvColumns, $csvColumns);
 
                     return array_map(
@@ -130,20 +111,58 @@ class ExcelImportAction extends ImportAction
         ], $action->getImporter()::getOptionsFormComponents()));
     }
 
+    /**
+     * @return list<string>
+     */
+    private function readHeadersFromFile(TemporaryUploadedFile $file, ExcelImportAction $action): array
+    {
+        $csvStream = $this->getUploadedFileStream($file);
+
+        if (! $csvStream) {
+            return [];
+        }
+
+        try {
+            $csvReader = CsvReader::from($csvStream);
+
+            if (filled($csvDelimiter = $this->getCsvDelimiter($csvReader))) {
+                $csvReader->setDelimiter($csvDelimiter);
+            }
+
+            $csvReader->setHeaderOffset($action->getHeaderOffset() ?? 0);
+
+            return array_values($csvReader->getHeader());
+        } finally {
+            if (is_resource($csvStream)) {
+                fclose($csvStream);
+            }
+        }
+    }
+
+    public static function normalizeHeader(string $header): string
+    {
+        $withoutBom = preg_replace('/^\xEF\xBB\xBF/', '', $header) ?? $header;
+
+        return Str::lower(Str::squish($withoutBom));
+    }
+
     public function getUploadedFileStream(TemporaryUploadedFile $file)
     {
         set_time_limit(0);
         ini_set('memory_limit', '-1');
 
         $path = $file->getRealPath() ?: $file->path();
-        $extension = strtolower(pathinfo($file->getClientOriginalName(), PATHINFO_EXTENSION));
+        $extension = strtolower(
+            pathinfo($file->getClientOriginalName(), PATHINFO_EXTENSION)
+            ?: pathinfo($file->getFilename(), PATHINFO_EXTENSION)
+            ?: pathinfo((string) $path, PATHINFO_EXTENSION)
+        );
 
-        if (in_array($extension, ['xls', 'xlsx'])) {
+        if (in_array($extension, ['xls', 'xlsx'], true)) {
             $csvPath = $path.'.csv';
 
             if (! file_exists($csvPath)) {
                 try {
-                    // Use OpenSpout for memory-efficient and fast XLSX processing to prevent timeouts
                     if ($extension === 'xlsx' && class_exists(Reader::class)) {
                         $reader = new Reader;
                         $reader->open($path);
@@ -153,7 +172,21 @@ class ExcelImportAction extends ImportAction
 
                         foreach ($reader->getSheetIterator() as $sheet) {
                             foreach ($sheet->getRowIterator() as $row) {
-                                $writer->addRow($row);
+                                $values = array_map(static function (mixed $cell): string {
+                                    if ($cell === null) {
+                                        return '';
+                                    }
+                                    if ($cell instanceof \DateTimeInterface) {
+                                        return $cell->format('Y-m-d H:i:s');
+                                    }
+                                    if (is_bool($cell)) {
+                                        return $cell ? '1' : '0';
+                                    }
+
+                                    return (string) $cell;
+                                }, $row->toArray());
+
+                                $writer->addRow(Row::fromValues($values));
                             }
                             break; // Only read the first sheet
                         }
@@ -161,13 +194,12 @@ class ExcelImportAction extends ImportAction
                         $writer->close();
                         $reader->close();
                     } else {
-                        // Fallback to PhpSpreadsheet for older .xls files
                         $spreadsheet = IOFactory::load($path);
                         $writer = IOFactory::createWriter($spreadsheet, 'Csv');
-                        $writer->setUseBOM(true);
+                        $writer->setUseBOM(false);
                         $writer->save($csvPath);
                     }
-                } catch (\Exception $e) {
+                } catch (\Throwable $e) {
                     Log::error('ExcelImportAction Conversion Error: '.$e->getMessage(), [
                         'file' => $path,
                         'exception' => $e,
