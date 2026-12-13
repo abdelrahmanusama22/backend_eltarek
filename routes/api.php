@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\ProfileController;
 use App\Http\Controllers\Api\TestDriveController;
 use App\Http\Controllers\Api\VehicleController;
+use App\Http\Middleware\VerifyCatalogWebhook;
 use App\Jobs\RunCatalogSyncJob;
 use Illuminate\Support\Facades\Route;
 
@@ -107,4 +108,4 @@ Route::post('/webhook/trigger-catalog-sync', function () {
     RunCatalogSyncJob::dispatch();
 
     return response()->json(['success' => true, 'message' => 'Sync queued'], 202);
-})->middleware(['signed', 'throttle:2,1']);
+})->middleware([VerifyCatalogWebhook::class, 'throttle:10,1']);
