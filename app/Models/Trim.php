@@ -15,6 +15,13 @@ class Trim extends Model
 
     public $timestamps = false;
 
+    protected $attributes = [
+        'highlights' => '[]',
+        'specs' => '[]',
+        'metrics' => '[]',
+        'gallery' => '[]',
+    ];
+
     protected $fillable = [
         'vehicle_id', 'legacy_car_id', 'external_trim_key', 'last_synced_at', 'name', 'name_ar', 'price_egp',
         'original_price_egp', 'total_price', 'booking_deposit', 'zero_interest_price',
@@ -138,9 +145,9 @@ class Trim extends Model
             'has_360_view' => $this->has_360_view,
             'view_360_url' => $this->view_360_url,
             'suggested_comparison_trim_id' => $this->suggested_comparison_trim_id,
-            'highlights' => $this->highlights,
-            'specs' => $this->specs,
-            'metrics' => $this->metrics,
+            'highlights' => $this->highlights ?? [],
+            'specs' => $this->specs ?? [],
+            'metrics' => $this->metrics ?? [],
             'gallery' => $this->resolved_gallery,
             // Pricing details (markup disabled — official price only)
             'markup_percentage' => 0.0,

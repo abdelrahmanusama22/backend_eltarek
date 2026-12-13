@@ -9,6 +9,7 @@ use App\Models\Brand;
 use App\Models\Trim;
 use App\Models\User;
 use App\Models\Vehicle;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Bus;
@@ -444,5 +445,172 @@ class CatalogSyncAndDeduplicationTest extends TestCase
         $this->artisan('app:cleanup-old-vehicles')->assertExitCode(0);
 
         $this->assertDatabaseHas('vehicles', ['id' => $vehicle->id]);
+    }
+
+    public function test_rolling_three_year_window_filters_incoming_years_in_2026_and_purges_2025_on_rollover_to_2027(): void
+    {
+        config()->set('services.catalog_sync.url', 'https://portal.test/api/export-catalog');
+        config()->set('services.catalog_sync.token', 'secret-token');
+        config()->set('services.catalog_sync.min_price_egp', 200000);
+        config()->set('services.catalog_sync.year_window_past', 1);
+        config()->set('services.catalog_sync.year_window_future', 1);
+
+        try {
+            // --- Phase 1: Year 2026 -> allowed window is [2025, 2026, 2027] ---
+            Carbon::setTestNow(Carbon::create(2026, 6, 15, 2, 0, 0));
+
+            Http::fake([
+                'https://portal.test/api/export-catalog' => Http::sequence()
+                    ->push([
+                        'success' => true,
+                        'data' => [
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2024, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2024 Old', 'crm_id' => 'C-2024', 'price_egp' => 1_100_000, 'active' => true]],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2025, 'category' => 'Sedan',
+                                'trims' => [
+                                    ['name' => 'Corolla 2025 Unbooked', 'crm_id' => 'C-2025-A', 'price_egp' => 1_200_000, 'active' => true],
+                                ],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Camry', 'model_ar' => 'Camry',
+                                'year' => 2025, 'category' => 'Sedan',
+                                'trims' => [
+                                    ['name' => 'Camry 2025 Booked', 'crm_id' => 'C-2025-B', 'price_egp' => 1_800_000, 'active' => true],
+                                    ['name' => 'Camry 2025 Unbooked Sibling', 'crm_id' => 'C-2025-C', 'price_egp' => 1_900_000, 'active' => true],
+                                ],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2026, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2000 CC Active', 'crm_id' => 'C-2026', 'price_egp' => 1_300_000, 'active' => true]],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2027, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2027 Next', 'crm_id' => 'C-2027', 'price_egp' => 1_400_000, 'active' => true]],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2028, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2028 Too Far', 'crm_id' => 'C-2028', 'price_egp' => 1_500_000, 'active' => true]],
+                            ],
+                        ],
+                    ], 200)
+                    ->push([
+                        'success' => true,
+                        'data' => [
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2026, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2000 CC Active', 'crm_id' => 'C-2026', 'price_egp' => 1_320_000, 'active' => true]],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2027, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2027 Next', 'crm_id' => 'C-2027', 'price_egp' => 1_420_000, 'active' => true]],
+                            ],
+                            [
+                                'brand_id' => 1, 'brand_name' => 'Toyota', 'model' => 'Corolla', 'model_ar' => 'Corolla',
+                                'year' => 2028, 'category' => 'Sedan',
+                                'trims' => [['name' => 'Corolla 2028 New', 'crm_id' => 'C-2028', 'price_egp' => 1_550_000, 'active' => true]],
+                            ],
+                        ],
+                    ], 200),
+            ]);
+
+            $this->artisan('catalog:sync')->assertExitCode(0);
+
+            // Verify only 2025, 2026 (including "2000 CC"), and 2027 were synced; 2024 & 2028 were skipped
+            $this->assertDatabaseMissing('vehicles', ['year' => 2024]);
+            $this->assertDatabaseMissing('vehicles', ['year' => 2028]);
+            $this->assertDatabaseHas('vehicles', ['model' => 'Corolla', 'year' => 2025]);
+            $this->assertDatabaseHas('vehicles', ['model' => 'Camry', 'year' => 2025]);
+            $this->assertDatabaseHas('vehicles', ['model' => 'Corolla', 'year' => 2026]);
+            $this->assertDatabaseHas('vehicles', ['model' => 'Corolla', 'year' => 2027]);
+            $this->assertDatabaseHas('trims', ['external_trim_key' => 'crm:C-2026']);
+
+            // Attach favorites, compare_items, and suggested_comparison to the unbooked 2025 trim,
+            // and attach a historical booking to the booked 2025 Camry trim
+            $unbooked2025Trim = Trim::where('external_trim_key', 'crm:C-2025-A')->firstOrFail();
+            $booked2025Trim = Trim::where('external_trim_key', 'crm:C-2025-B')->firstOrFail();
+            $sibling2025Trim = Trim::where('external_trim_key', 'crm:C-2025-C')->firstOrFail();
+            $trim2026 = Trim::where('external_trim_key', 'crm:C-2026')->firstOrFail();
+
+            $trim2026->updateQuietly(['suggested_comparison_trim_id' => $unbooked2025Trim->id]);
+
+            $user = User::factory()->create();
+            $branch = Branch::create([
+                'name' => 'Cairo', 'name_ar' => 'القاهرة', 'address' => 'Addr', 'address_ar' => 'عنوان',
+                'phone' => '19022', 'hours' => '9-5', 'hours_ar' => '9-5', 'lat' => 30, 'lng' => 31, 'active' => true,
+            ]);
+
+            DB::table('favorites')->insert([
+                'user_id' => $user->id,
+                'trim_id' => $unbooked2025Trim->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('compare_items')->insert([
+                'user_id' => $user->id,
+                'trim_id' => $unbooked2025Trim->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            $bookingId = DB::table('bookings')->insertGetId([
+                'user_id' => $user->id,
+                'trim_id' => $booked2025Trim->id,
+                'branch_id' => $branch->id,
+                'date' => '2026-06-20',
+                'time' => '10:00 AM',
+                'status' => 'completed',
+                'reference' => 'TD-ROLLOVER-2025',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            // --- Phase 2: Roll forward to 2027 -> allowed window becomes [2026, 2027, 2028] ---
+            Carbon::setTestNow(Carbon::create(2027, 1, 15, 2, 0, 0));
+
+            $exitCode = Artisan::call('catalog:sync');
+            $output = Artisan::output();
+            $this->assertSame(0, $exitCode);
+            $this->assertStringContainsString('window=2026-2028', $output);
+            $this->assertStringContainsString('purged_vehicles=1, purged_trims=2, soft_deleted_booked_vehicles=1, soft_deleted_booked_trims=1', $output);
+
+            // Unbooked 2025 Corolla and its trim must be completely purged (forceDeleted) along with FK references
+            $this->assertNull(Vehicle::withTrashed()->where('model', 'Corolla')->where('year', 2025)->first());
+            $this->assertNull(Trim::withTrashed()->find($unbooked2025Trim->id));
+            $this->assertSame(0, DB::table('favorites')->where('trim_id', $unbooked2025Trim->id)->count());
+            $this->assertSame(0, DB::table('compare_items')->where('trim_id', $unbooked2025Trim->id)->count());
+            $this->assertNull($trim2026->fresh()->suggested_comparison_trim_id);
+
+            // Unbooked sibling trim on booked 2025 Camry is purged, while booked trim + vehicle are deactivated & soft-deleted
+            $this->assertNull(Trim::withTrashed()->find($sibling2025Trim->id));
+
+            $bookedTrimAfter = Trim::withTrashed()->find($booked2025Trim->id);
+            $this->assertNotNull($bookedTrimAfter);
+            $this->assertFalse($bookedTrimAfter->active);
+            $this->assertTrue($bookedTrimAfter->trashed());
+
+            $bookedVehicleAfter = Vehicle::withTrashed()->where('model', 'Camry')->where('year', 2025)->first();
+            $this->assertNotNull($bookedVehicleAfter);
+            $this->assertFalse($bookedVehicleAfter->active);
+            $this->assertTrue($bookedVehicleAfter->trashed());
+
+            // Historical booking remains completely intact
+            $this->assertDatabaseHas('bookings', ['id' => $bookingId, 'trim_id' => $booked2025Trim->id]);
+
+            // 2026, 2027, 2028 are all present and active
+            $this->assertDatabaseHas('vehicles', ['model' => 'Corolla', 'year' => 2026, 'active' => true]);
+            $this->assertDatabaseHas('vehicles', ['model' => 'Corolla', 'year' => 2027, 'active' => true]);
+            $this->assertDatabaseHas('vehicles', ['model' => 'Corolla', 'year' => 2028, 'active' => true]);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }
