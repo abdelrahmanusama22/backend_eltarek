@@ -19,107 +19,158 @@ class TrimImporter extends Importer
         return [
             ImportColumn::make('id')
                 ->label('ID')
-                ->numeric()
-                ->rules(['integer']),
+                ->guess(['id', 'trim id'])
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer'])
+                ->fillRecordUsing(static fn () => null),
 
-            // Non-database / Related fields (Ignored on Trim save)
+            // Related / Vehicle fields (resolved in resolveRecord & afterSave)
             ImportColumn::make('vehicle_brand_name')
                 ->label('Brand')
-                ->fillRecordUsing(fn () => null),
+                ->guess(['brand', 'brand name', 'vehicle_brand_name'])
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state))
+                ->fillRecordUsing(static fn () => null),
             ImportColumn::make('vehicle_model')
                 ->label('Model')
-                ->fillRecordUsing(fn () => null),
+                ->guess(['model', 'model name', 'vehicle_model'])
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state))
+                ->fillRecordUsing(static fn () => null),
             ImportColumn::make('year')
                 ->label('Year')
-                ->fillRecordUsing(fn () => null), // Handled in afterSave
+                ->guess(['year', 'model year'])
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer', 'min:1990', 'max:2099'])
+                ->fillRecordUsing(static fn () => null),
+            ImportColumn::make('external_trim_key')
+                ->label('External Trim Key')
+                ->guess(['external trim key', 'external_trim_key'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?string => filled($state) ? trim((string) $state) : null),
             ImportColumn::make('legacy_car_id')
                 ->label('Legacy Car ID')
-                ->castStateUsing(fn (?string $state): ?string => filled($state) ? trim($state) : null),
-            ImportColumn::make('executive_price')
-                ->label('Executive Price EGP')
-                ->fillRecordUsing(fn () => null), // Deprecated — official price only
+                ->guess(['legacy car id', 'legacy_car_id', 'crm id', 'crm_id', 'car id'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?string => filled($state) ? trim((string) $state) : null),
             ImportColumn::make('category')
                 ->label('Category')
-                ->fillRecordUsing(fn () => null), // Handled in afterSave
+                ->guess(['category', 'vehicle category'])
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state))
+                ->fillRecordUsing(static fn () => null),
             ImportColumn::make('vehicle_engine_summary')
                 ->label('Engine Summary')
-                ->fillRecordUsing(fn () => null),
+                ->guess(['engine summary', 'vehicle_engine_summary'])
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state))
+                ->fillRecordUsing(static fn () => null),
 
-            // Actual Database fields
+            // Actual Trim database fields
             ImportColumn::make('name')
                 ->label('Trim Name')
+                ->guess(['trim name', 'trim', 'name'])
                 ->requiredMapping()
-                ->castStateUsing(fn (?string $state): string => Str::squish((string) $state))
+                ->castStateUsing(static fn (mixed $state): string => Str::squish((string) $state))
                 ->rules(['required', 'max:255']),
             ImportColumn::make('name_ar')
                 ->label('Trim Name AR')
-                ->castStateUsing(fn (?string $state): string => Str::squish((string) $state)),
+                ->guess(['trim name ar', 'name_ar', 'name ar'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state)),
             ImportColumn::make('price_egp')
                 ->label('Official Price EGP')
-                ->numeric()
-                ->castStateUsing(fn (?string $state): int => (int) $state),
-            ImportColumn::make('markup_percentage')
-                ->label('Markup %')
-                ->fillRecordUsing(fn (Trim $record): float => $record->markup_percentage = 0.0),
+                ->guess(['official price egp', 'official price', 'price_egp', 'price'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer', 'min:0']),
             ImportColumn::make('total_price')
                 ->label('Total Price EGP')
-                ->numeric()
-                ->rules(['integer', 'nullable']),
+                ->guess(['total price egp', 'total price', 'total_price'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer', 'min:0']),
             ImportColumn::make('booking_deposit')
                 ->label('Booking Deposit')
-                ->numeric()
-                ->rules(['integer', 'nullable']),
+                ->guess(['booking deposit', 'booking_deposit'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer', 'min:0']),
             ImportColumn::make('zero_interest_price')
                 ->label('Zero Interest Price')
-                ->numeric()
-                ->rules(['integer', 'nullable']),
+                ->guess(['zero interest price', 'zero_interest_price'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer', 'min:0']),
             ImportColumn::make('price_9pct')
                 ->label('Install Price 9%')
-                ->numeric()
-                ->rules(['integer', 'nullable']),
+                ->guess(['install price 9%', 'price_9pct'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?int => self::parseNullableInt($state))
+                ->rules(['nullable', 'integer', 'min:0']),
             ImportColumn::make('is_on_hold')
                 ->label('Hold Status')
-                ->boolean()
-                ->castStateUsing(fn (?string $state): bool => filter_var($state, FILTER_VALIDATE_BOOLEAN)),
+                ->guess(['hold status', 'hold', 'is_on_hold'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?bool => self::parseNullableBool($state))
+                ->rules(['nullable', 'boolean']),
             ImportColumn::make('colors')
                 ->label('Colors')
-                ->castStateUsing(fn (?string $state): ?string => filled($state) ? Str::squish($state) : null),
+                ->guess(['colors', 'available colors'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state)),
             ImportColumn::make('financing_notes')
-                ->label('Financing Notes'),
+                ->label('Financing Notes')
+                ->guess(['financing notes', 'financing_notes'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?string => filled($state) ? trim((string) $state) : null),
             ImportColumn::make('is_most_popular')
                 ->label('Most Popular')
-                ->boolean()
-                ->castStateUsing(fn (?string $state): bool => filter_var($state, FILTER_VALIDATE_BOOLEAN)),
+                ->guess(['most popular', 'is_most_popular'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?bool => self::parseNullableBool($state))
+                ->rules(['nullable', 'boolean']),
             ImportColumn::make('active')
                 ->label('Active')
-                ->boolean()
-                ->castStateUsing(fn (?string $state): bool => filter_var($state, FILTER_VALIDATE_BOOLEAN)),
+                ->guess(['active', 'is_active'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?bool => self::parseNullableBool($state))
+                ->rules(['nullable', 'boolean']),
             ImportColumn::make('subtitle')
                 ->label('Subtitle')
-                ->castStateUsing(fn (?string $state): string => (string) $state),
+                ->guess(['subtitle'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?string => self::parseNullableSquishedString($state)),
             ImportColumn::make('has_360_view')
                 ->label('Has 360 View')
-                ->boolean()
-                ->castStateUsing(fn (?string $state): bool => filter_var($state, FILTER_VALIDATE_BOOLEAN)),
+                ->guess(['has 360 view', 'has_360_view'])
+                ->ignoreBlankState()
+                ->castStateUsing(static fn (mixed $state): ?bool => self::parseNullableBool($state))
+                ->rules(['nullable', 'boolean']),
             ImportColumn::make('specs')
                 ->label('Specifications')
-                ->fillRecordUsing(function (Trim $record, ?string $state): void {
-                    if (filled($state)) {
-                        $record->specs = json_decode($state, true) ?? [];
+                ->guess(['specifications', 'specs'])
+                ->ignoreBlankState()
+                ->fillRecordUsing(static function (Trim $record, mixed $state): void {
+                    $decoded = self::decodeNonEmptyJsonArray($state);
+                    if ($decoded !== null) {
+                        $record->specs = $decoded;
                     }
                 }),
             ImportColumn::make('highlights')
                 ->label('Highlights')
-                ->fillRecordUsing(function (Trim $record, ?string $state): void {
-                    if (filled($state)) {
-                        $record->highlights = json_decode($state, true) ?? [];
+                ->guess(['highlights'])
+                ->ignoreBlankState()
+                ->fillRecordUsing(static function (Trim $record, mixed $state): void {
+                    $decoded = self::decodeNonEmptyJsonArray($state);
+                    if ($decoded !== null) {
+                        $record->highlights = $decoded;
                     }
                 }),
             ImportColumn::make('metrics')
                 ->label('Metrics')
-                ->fillRecordUsing(function (Trim $record, ?string $state): void {
-                    if (filled($state)) {
-                        $record->metrics = json_decode($state, true) ?? [];
+                ->guess(['metrics'])
+                ->ignoreBlankState()
+                ->fillRecordUsing(static function (Trim $record, mixed $state): void {
+                    $decoded = self::decodeNonEmptyJsonArray($state);
+                    if ($decoded !== null) {
+                        $record->metrics = $decoded;
                     }
                 }),
         ];
@@ -127,15 +178,21 @@ class TrimImporter extends Importer
 
     public function resolveRecord(): ?Trim
     {
+        $id = $this->data['id'] ?? null;
+        $externalTrimKey = filled($this->data['external_trim_key'] ?? null)
+            ? trim((string) $this->data['external_trim_key'])
+            : '';
+        $legacyCarId = filled($this->data['legacy_car_id'] ?? null)
+            ? trim((string) $this->data['legacy_car_id'])
+            : '';
         $brandName = Str::squish((string) ($this->data['vehicle_brand_name'] ?? ''));
         $modelName = Str::squish((string) ($this->data['vehicle_model'] ?? ''));
-        $year = $this->data['year'] ?? null;
+        $year = self::parseNullableInt($this->data['year'] ?? null);
         $trimName = Str::squish((string) ($this->data['name'] ?? ''));
-        $legacyCarId = trim((string) ($this->data['legacy_car_id'] ?? ''));
 
-        // Fallback: If ID is provided, look it up directly (including soft-deleted).
-        if (! empty($this->data['id'])) {
-            $byId = Trim::withTrashed()->find($this->data['id']);
+        // 1. Direct ID lookup (if present in local DB)
+        if (is_int($id) && $id > 0) {
+            $byId = Trim::withTrashed()->find($id);
             if ($byId) {
                 if ($byId->trashed()) {
                     $byId->restore();
@@ -143,19 +200,41 @@ class TrimImporter extends Importer
 
                 return $byId;
             }
-
-            return new Trim;
         }
 
-        // If basic relationships are missing, fallback to new Trim and let validation fail.
-        if ($brandName === '' || $modelName === '' || $trimName === '') {
-            return new Trim;
+        // 2. Match by external_trim_key (canonical Sales Portal key)
+        if ($externalTrimKey !== '') {
+            $byExternalKey = Trim::withTrashed()->where('external_trim_key', $externalTrimKey)->first();
+            if ($byExternalKey) {
+                if ($byExternalKey->trashed()) {
+                    $byExternalKey->restore();
+                }
+
+                return $byExternalKey;
+            }
         }
 
-        // 1. Safely resolve or create the Brand (withTrashed + normalized)
+        // 3. Match by legacy_car_id (CRM ID)
+        if ($legacyCarId !== '') {
+            $byLegacyId = Trim::withTrashed()->where('legacy_car_id', $legacyCarId)->first();
+            if ($byLegacyId) {
+                if ($byLegacyId->trashed()) {
+                    $byLegacyId->restore();
+                }
+
+                return $byLegacyId;
+            }
+        }
+
+        // 4. Resolve Brand -> Vehicle -> normalized Trim name
+        if ($brandName === '' || $modelName === '' || $trimName === '' || $year === null) {
+            return null;
+        }
+
+        $targetBrand = Str::lower($brandName);
         $brand = Brand::withTrashed()
-            ->whereRaw('LOWER(TRIM(name)) = ?', [Str::lower($brandName)])
-            ->first();
+            ->get()
+            ->first(static fn (Brand $candidate): bool => Str::lower(Str::squish((string) $candidate->name)) === $targetBrand);
 
         if (! $brand) {
             $brand = Brand::create([
@@ -167,12 +246,12 @@ class TrimImporter extends Importer
             $brand->restore();
         }
 
-        // 2. Safely resolve or create the Vehicle (withTrashed + normalized)
+        $targetModel = Str::lower($modelName);
         $vehicle = Vehicle::withTrashed()
             ->where('brand_id', $brand->id)
             ->where('year', $year)
-            ->whereRaw('LOWER(TRIM(model)) = ?', [Str::lower($modelName)])
-            ->first();
+            ->get()
+            ->first(static fn (Vehicle $candidate): bool => Str::lower(Str::squish((string) $candidate->model)) === $targetModel);
 
         if (! $vehicle) {
             $vehicle = Vehicle::create([
@@ -180,8 +259,8 @@ class TrimImporter extends Importer
                 'model' => $modelName,
                 'model_ar' => '',
                 'year' => $year,
-                'category' => $this->data['category'] ?? 'Other',
-                'engine_summary' => $this->data['vehicle_engine_summary'] ?? '',
+                'category' => filled($this->data['category'] ?? null) ? (string) $this->data['category'] : 'Other',
+                'engine_summary' => filled($this->data['vehicle_engine_summary'] ?? null) ? (string) $this->data['vehicle_engine_summary'] : '',
                 'active' => true,
                 'starting_price_egp' => 0,
             ]);
@@ -189,19 +268,11 @@ class TrimImporter extends Importer
             $vehicle->restore();
         }
 
-        // 3. Resolve or create Trim (withTrashed + legacy_car_id / normalized name)
-        $trim = null;
-        if ($legacyCarId !== '') {
-            $trim = Trim::withTrashed()->where('legacy_car_id', $legacyCarId)->first();
-        }
-
-        if (! $trim) {
-            $targetNormalizedName = Str::lower($trimName);
-            $trim = Trim::withTrashed()
-                ->where('vehicle_id', $vehicle->id)
-                ->get()
-                ->first(static fn (Trim $candidate): bool => Str::lower(Str::squish((string) $candidate->name)) === $targetNormalizedName);
-        }
+        $targetTrim = Str::lower($trimName);
+        $trim = Trim::withTrashed()
+            ->where('vehicle_id', $vehicle->id)
+            ->get()
+            ->first(static fn (Trim $candidate): bool => Str::lower(Str::squish((string) $candidate->name)) === $targetTrim);
 
         if ($trim) {
             if ($trim->trashed()) {
@@ -214,32 +285,58 @@ class TrimImporter extends Importer
         return new Trim([
             'vehicle_id' => $vehicle->id,
             'name' => $trimName,
+            'name_ar' => '',
+            'price_egp' => 0,
             'markup_percentage' => 0.0,
+            'active' => true,
         ]);
+    }
+
+    protected function beforeSave(): void
+    {
+        // Always enforce zero markup and safe defaults on new records
+        $this->record->markup_percentage = 0.0;
+
+        if (! $this->record->exists) {
+            $this->record->name_ar ??= '';
+            $this->record->price_egp ??= 0;
+        }
     }
 
     protected function afterSave(): void
     {
         $vehicle = $this->record->vehicle;
 
-        if ($vehicle) {
-            $vehicleUpdates = [];
+        if (! $vehicle) {
+            return;
+        }
 
-            if (isset($this->data['category']) && filled($this->data['category'])) {
-                $vehicleUpdates['category'] = $this->data['category'];
-            }
+        $vehicleUpdates = [];
 
-            if (isset($this->data['year']) && filled($this->data['year'])) {
-                $vehicleUpdates['year'] = $this->data['year'];
-            }
+        if (filled($this->data['category'] ?? null)) {
+            $vehicleUpdates['category'] = (string) $this->data['category'];
+        }
 
-            if (isset($this->data['vehicle_engine_summary']) && filled($this->data['vehicle_engine_summary'])) {
-                $vehicleUpdates['engine_summary'] = $this->data['vehicle_engine_summary'];
-            }
+        $year = self::parseNullableInt($this->data['year'] ?? null);
+        if ($year !== null && (int) $vehicle->year !== $year) {
+            $collision = Vehicle::withTrashed()
+                ->where('id', '!=', $vehicle->id)
+                ->where('brand_id', $vehicle->brand_id)
+                ->where('year', $year)
+                ->whereRaw('LOWER(TRIM(model)) = ?', [Str::lower(Str::squish((string) $vehicle->model))])
+                ->exists();
 
-            if (! empty($vehicleUpdates)) {
-                $vehicle->update($vehicleUpdates);
+            if (! $collision) {
+                $vehicleUpdates['year'] = $year;
             }
+        }
+
+        if (filled($this->data['vehicle_engine_summary'] ?? null)) {
+            $vehicleUpdates['engine_summary'] = (string) $this->data['vehicle_engine_summary'];
+        }
+
+        if (! empty($vehicleUpdates)) {
+            $vehicle->update($vehicleUpdates);
         }
     }
 
@@ -252,5 +349,76 @@ class TrimImporter extends Importer
         }
 
         return $body;
+    }
+
+    private static function parseNullableSquishedString(mixed $state): ?string
+    {
+        if (blank($state)) {
+            return null;
+        }
+
+        $squished = Str::squish((string) $state);
+
+        return $squished === '' ? null : $squished;
+    }
+
+    private static function parseNullableInt(mixed $state): ?int
+    {
+        if (blank($state)) {
+            return null;
+        }
+
+        if (is_int($state)) {
+            return $state;
+        }
+
+        // Remove commas, currency labels, and spaces (e.g. "2,525,000", "2,026", "2525000.00")
+        $cleaned = preg_replace('/[^0-9.\-]/', '', str_replace(',', '', trim((string) $state)));
+
+        if ($cleaned === null || $cleaned === '' || ! is_numeric($cleaned)) {
+            return null;
+        }
+
+        return (int) round((float) $cleaned);
+    }
+
+    private static function parseNullableBool(mixed $state): ?bool
+    {
+        if (blank($state)) {
+            return null;
+        }
+
+        if (is_bool($state)) {
+            return $state;
+        }
+
+        $normalized = Str::lower(trim((string) $state));
+
+        return match ($normalized) {
+            '1', 'true', 'yes', 'y', 'on' => true,
+            '0', 'false', 'no', 'n', 'off' => false,
+            default => null,
+        };
+    }
+
+    /**
+     * @return array<mixed>|null
+     */
+    private static function decodeNonEmptyJsonArray(mixed $state): ?array
+    {
+        if (blank($state)) {
+            return null;
+        }
+
+        if (is_array($state)) {
+            return ! empty($state) ? $state : null;
+        }
+
+        $decoded = json_decode((string) $state, true);
+        if (json_last_error() !== JSON_ERROR_NONE || ! is_array($decoded) || empty($decoded)) {
+            return null;
+        }
+
+        return $decoded;
     }
 }
