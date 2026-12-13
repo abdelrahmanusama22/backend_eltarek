@@ -54,12 +54,14 @@ class TrimFormTest extends TestCase
             'active' => true,
         ]);
 
-        // 1. Test Create Trim with highlights and gallery
+        // 1. Test Create Trim with gallery & specs (highlights and metrics sections are hidden and safely default to [])
         $file1 = UploadedFile::fake()->image('trim_front.jpg');
         $file2 = UploadedFile::fake()->image('trim_side.jpg');
 
         Livewire::test(CreateTrim::class)
             ->assertSuccessful()
+            ->assertFormFieldDoesNotExist('highlights')
+            ->assertFormFieldDoesNotExist('metrics.hp.display')
             ->fillForm([
                 'vehicle_id' => $vehicle->id,
                 'name' => 'Highline',
@@ -67,16 +69,12 @@ class TrimFormTest extends TestCase
                 'price_egp' => 1350000,
                 'subtitle' => '1.6L • Automatic',
                 'gallery' => [$file1, $file2],
-                'highlights' => [
-                    [
-                        'icon' => 'engine',
-                        'label' => '1600 CC',
-                        'label_ar' => '١٦٠٠ سي سي',
-                    ],
-                    [
-                        'icon' => 'safety',
-                        'label' => '6 Airbags',
-                        'label_ar' => '٦ وسائد هوائية',
+                'specs' => [
+                    'tech' => [
+                        'engine' => '1600 CC',
+                        'hp' => '120 HP',
+                        'transmission' => 'CVT',
+                        'custom_tech' => [],
                     ],
                 ],
             ])
@@ -86,46 +84,37 @@ class TrimFormTest extends TestCase
         $trim = Trim::where('name', 'Highline')->first();
         $this->assertNotNull($trim);
         $this->assertSame(1350000, $trim->price_egp);
-        $this->assertCount(2, $trim->highlights);
-        $this->assertSame('1600 CC', $trim->highlights[0]['label']);
-        $this->assertSame('١٦٠٠ سي سي', $trim->highlights[0]['label_ar']);
+        $this->assertSame([], $trim->highlights);
+        $this->assertSame([], $trim->metrics);
         $this->assertCount(2, $trim->gallery);
 
         // Verify API transformation matches mobile app expectations
         $apiData = $trim->toApi();
-        $this->assertCount(2, $apiData['highlights']);
+        $this->assertSame([], $apiData['highlights']);
+        $this->assertSame([], $apiData['metrics']);
         $this->assertCount(2, $apiData['gallery']);
         $this->assertStringContainsString('/media/', $apiData['gallery'][0]);
 
-        // 2. Test Edit Trim adding a new highlight
+        // Seed existing highlights/metrics in DB and verify EditTrim preserves them while updating other fields
+        $trim->updateQuietly([
+            'highlights' => [['icon' => 'engine', 'label' => '1600 CC', 'label_ar' => '١٦٠٠ سي سي']],
+            'metrics' => ['hp' => ['display' => '120 hp', 'score' => 80]],
+        ]);
+
+        // 2. Test Edit Trim updating specs while keeping hidden highlights/metrics intact
         Livewire::test(EditTrim::class, ['record' => $trim->id])
             ->assertSuccessful()
+            ->assertFormFieldDoesNotExist('highlights')
+            ->assertFormFieldDoesNotExist('metrics.hp.display')
             ->fillForm([
-                'highlights' => [
-                    [
-                        'icon' => 'engine',
-                        'label' => '1600 CC',
-                        'label_ar' => '١٦٠٠ سي سي',
-                    ],
-                    [
-                        'icon' => 'safety',
-                        'label' => '6 Airbags',
-                        'label_ar' => '٦ وسائد هوائية',
-                    ],
-                    [
-                        'icon' => 'transmission',
-                        'label' => 'CVT Transmission',
-                        'label_ar' => 'ناقل حركة CVT',
-                    ],
-                ],
+                'subtitle' => '1.6L • CVT Updated',
             ])
             ->call('save')
             ->assertHasNoFormErrors();
 
         $trim->refresh();
-        $this->assertCount(3, $trim->highlights);
-        $this->assertSame('transmission', $trim->highlights[2]['icon']);
-        $this->assertSame('CVT Transmission', $trim->highlights[2]['label']);
-        $this->assertSame('ناقل حركة CVT', $trim->highlights[2]['label_ar']);
+        $this->assertSame('1.6L • CVT Updated', $trim->subtitle);
+        $this->assertCount(1, $trim->highlights);
+        $this->assertSame('120 hp', $trim->metrics['hp']['display']);
     }
 }

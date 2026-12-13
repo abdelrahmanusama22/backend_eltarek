@@ -73,10 +73,8 @@ return [
         'webhook_secret' => env('CATALOG_WEBHOOK_SECRET', ''),
         'webhook_replay_window' => (int) env('CATALOG_WEBHOOK_REPLAY_WINDOW', 300),
         'min_price_egp' => (int) env('CATALOG_SYNC_MIN_PRICE_EGP', 200000),
-        'excluded_years' => array_values(array_filter(array_map(
-            'trim',
-            explode(',', (string) env('CATALOG_SYNC_EXCLUDED_YEARS', '2020,2021,2022,2023,2024')),
-        ))),
+        'year_window_past' => max(0, (int) env('CATALOG_SYNC_YEAR_WINDOW_PAST', 1)),
+        'year_window_future' => max(0, (int) env('CATALOG_SYNC_YEAR_WINDOW_FUTURE', 1)),
     ],
 
 ];

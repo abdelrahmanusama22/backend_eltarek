@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Brand;
 use App\Models\Trim;
 use App\Models\Vehicle;
+use App\Services\CatalogYearWindowPruner;
 use App\Support\CatalogEvents;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -31,10 +32,9 @@ class SyncOldCatalog extends Command
         $url = trim((string) config('services.catalog_sync.url', ''));
         $token = trim((string) config('services.catalog_sync.token', ''));
         $minPriceEgp = max(0, (int) config('services.catalog_sync.min_price_egp', 200000));
-        $excludedYears = array_values(array_filter(array_map(
-            static fn ($y): string => trim((string) $y),
-            (array) config('services.catalog_sync.excluded_years', ['2020', '2021', '2022', '2023', '2024']),
-        )));
+        $yearWindow = CatalogYearWindowPruner::window();
+        $minYear = $yearWindow['min'];
+        $maxYear = $yearWindow['max'];
 
         if ($url === '') {
             Log::error('Catalog sync aborted: services.catalog_sync.url is not configured.');
@@ -75,11 +75,14 @@ class SyncOldCatalog extends Command
 
             // Merge groups sharing the same canonical external_vehicle_key even if
             // eltarek-pricing split them by model casing or category.
-            $mergedVehicles = $this->normalizeAndMergePayload($data, $excludedYears, $minPriceEgp);
+            $mergedVehicles = $this->normalizeAndMergePayload($data, $minYear, $maxYear, $minPriceEgp);
 
             if (empty($mergedVehicles)) {
-                Log::warning('Catalog sync payload yielded 0 valid vehicle groups after filtering; skipping reconciliation.');
-                $this->warn('No valid vehicle groups found to sync.');
+                Log::warning('Catalog sync payload yielded 0 valid vehicle groups after filtering; skipping reconciliation.', [
+                    'min_year' => $minYear,
+                    'max_year' => $maxYear,
+                ]);
+                $this->warn("No valid vehicle groups found in rolling window {$minYear}-{$maxYear}.");
 
                 return self::SUCCESS;
             }
@@ -93,12 +96,18 @@ class SyncOldCatalog extends Command
                 'deactivated' => 0,
                 'reconciled_deactivated' => 0,
                 'skipped_low_price' => 0,
+                'purged_vehicles' => 0,
+                'purged_trims' => 0,
+                'soft_deleted_vehicles' => 0,
+                'soft_deleted_trims' => 0,
             ];
 
             CatalogEvents::suppress();
             try {
                 Brand::withoutEvents(function () use (
                     $mergedVehicles,
+                    $minYear,
+                    $maxYear,
                     $minPriceEgp,
                     $syncTimestamp,
                     &$seenExternalTrimKeys,
@@ -107,6 +116,8 @@ class SyncOldCatalog extends Command
                 ): void {
                     Vehicle::withoutEvents(function () use (
                         $mergedVehicles,
+                        $minYear,
+                        $maxYear,
                         $minPriceEgp,
                         $syncTimestamp,
                         &$seenExternalTrimKeys,
@@ -115,6 +126,8 @@ class SyncOldCatalog extends Command
                     ): void {
                         Trim::withoutEvents(function () use (
                             $mergedVehicles,
+                            $minYear,
+                            $maxYear,
                             $minPriceEgp,
                             $syncTimestamp,
                             &$seenExternalTrimKeys,
@@ -192,6 +205,16 @@ class SyncOldCatalog extends Command
                                 }
                             }
 
+                            // Automatic year-rollover cleanup: purge out-of-window vehicles/trims
+                            // (preserving any trims tied to historical bookings via soft-delete + deactivation)
+                            if (! empty($seenKeys)) {
+                                $pruneStats = CatalogYearWindowPruner::prune($minYear, $maxYear);
+                                $stats['purged_vehicles'] = $pruneStats['purged_vehicles'];
+                                $stats['purged_trims'] = $pruneStats['purged_trims'];
+                                $stats['soft_deleted_vehicles'] = $pruneStats['soft_deleted_vehicles'];
+                                $stats['soft_deleted_trims'] = $pruneStats['soft_deleted_trims'];
+                            }
+
                             // Recompute starting_price_egp (official price only) and sync vehicles.active
                             $vehicleIds = array_keys($affectedVehicleIds);
                             if (! empty($vehicleIds)) {
@@ -227,13 +250,19 @@ class SyncOldCatalog extends Command
             $this->newLine();
             $this->info('Catalog sync completed successfully.');
             $this->line(sprintf(
-                'Summary: groups=%d, created=%d, updated=%d, deactivated=%d (reconciled=%d), skipped_low_price=%d',
+                'Summary: window=%d-%d, groups=%d, created=%d, updated=%d, deactivated=%d (reconciled=%d), skipped_low_price=%d, purged_vehicles=%d, purged_trims=%d, soft_deleted_booked_vehicles=%d, soft_deleted_booked_trims=%d',
+                $minYear,
+                $maxYear,
                 count($mergedVehicles),
                 $stats['created'],
                 $stats['updated'],
                 $stats['deactivated'],
                 $stats['reconciled_deactivated'],
                 $stats['skipped_low_price'],
+                $stats['purged_vehicles'],
+                $stats['purged_trims'],
+                $stats['soft_deleted_vehicles'],
+                $stats['soft_deleted_trims'],
             ));
 
             CatalogEvents::broadcast('Catalog synced');
@@ -254,15 +283,10 @@ class SyncOldCatalog extends Command
      * Normalize payload entries and merge groups sharing the same canonical external_vehicle_key.
      *
      * @param  array<int, array<string, mixed>>  $data
-     * @param  list<string>  $excludedYears
      * @return array<string, array<string, mixed>>
      */
-    private function normalizeAndMergePayload(array $data, array $excludedYears, int $minPriceEgp): array
+    private function normalizeAndMergePayload(array $data, int $minYear, int $maxYear, int $minPriceEgp): array
     {
-        $excludedYearsPattern = ! empty($excludedYears)
-            ? '/\b('.implode('|', array_map(static fn (string $y): string => preg_quote($y, '/'), $excludedYears)).')\b/'
-            : null;
-
         $merged = [];
 
         foreach ($data as $item) {
@@ -290,15 +314,11 @@ class SyncOldCatalog extends Command
             $modelAr = Str::squish((string) ($item['model_ar'] ?? $model));
             $year = (int) ($item['year'] ?? 0);
 
-            if ($model === '' || $year <= 0) {
+            if ($model === '' || $year < $minYear || $year > $maxYear) {
                 continue;
             }
 
-            if (in_array((string) $year, $excludedYears, true)) {
-                continue;
-            }
-
-            if ($excludedYearsPattern !== null && preg_match($excludedYearsPattern, $model.' '.$modelAr)) {
+            if ($this->mentionsOutOfWindowYear($model.' '.$modelAr, $minYear, $maxYear)) {
                 continue;
             }
 
@@ -331,12 +351,19 @@ class SyncOldCatalog extends Command
                     continue;
                 }
 
+                if (isset($trimData['year']) && is_numeric($trimData['year'])) {
+                    $trimYear = (int) $trimData['year'];
+                    if ($trimYear < $minYear || $trimYear > $maxYear) {
+                        continue;
+                    }
+                }
+
                 $trimName = Str::squish((string) ($trimData['name'] ?? ''));
                 if ($trimName === '') {
                     continue;
                 }
 
-                if ($excludedYearsPattern !== null && preg_match($excludedYearsPattern, $trimName)) {
+                if ($this->mentionsOutOfWindowYear($trimName, $minYear, $maxYear)) {
                     continue;
                 }
 
@@ -626,5 +653,25 @@ class SyncOldCatalog extends Command
     private function isPlaceholderCategory(string $category): bool
     {
         return in_array(Str::lower(Str::squish($category)), self::PLACEHOLDER_CATEGORIES, true);
+    }
+
+    /**
+     * Detect embedded model years (2010–2099) that fall outside the allowed rolling window.
+     * Deliberately excludes 2000–2009 so engine displacements ("2000 CC") and model codes ("2008") never false-match.
+     */
+    private function mentionsOutOfWindowYear(string $text, int $minYear, int $maxYear): bool
+    {
+        if (! preg_match_all('/\b(20[1-9]\d)\b/', $text, $matches)) {
+            return false;
+        }
+
+        foreach ($matches[1] as $matchedYear) {
+            $yearInt = (int) $matchedYear;
+            if ($yearInt < $minYear || $yearInt > $maxYear) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

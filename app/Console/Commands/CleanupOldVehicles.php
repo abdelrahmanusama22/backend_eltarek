@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Models\Trim;
 use App\Models\Vehicle;
+use App\Services\CatalogYearWindowPruner;
+use App\Support\CatalogEvents;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -21,68 +23,113 @@ class CleanupOldVehicles extends Command
      *
      * @var string
      */
-    protected $description = 'Permanently delete legacy vehicles (year < 2025), zero-price records, and orphaned vehicles.';
+    protected $description = 'Purge out-of-window legacy vehicles (year < currentYear - pastOffset), zero-price records, and truly orphaned vehicles.';
 
     /**
      * Execute the console command.
      */
-    public function handle()
+    public function handle(): int
     {
-        $this->info('Starting comprehensive cleanup of legacy and zero-price records...');
+        $window = CatalogYearWindowPruner::window();
+        $minYear = $window['min'];
+        $maxYear = $window['max'];
+
+        $this->info("Starting cleanup of out-of-window vehicles (allowed window: {$minYear}-{$maxYear}), zero-price records, and orphaned vehicles...");
 
         try {
-            DB::transaction(function () {
-                $totalTrimsDeleted = 0;
-                $totalVehiclesDeleted = 0;
+            CatalogEvents::suppress();
+            try {
+                // 1. Prune all out-of-window vehicles safely (force-delete unbooked, soft-delete+deactivate booked)
+                $pruneStats = CatalogYearWindowPruner::prune($minYear, $maxYear);
+                $totalVehiclesDeleted = $pruneStats['purged_vehicles'];
+                $totalTrimsDeleted = $pruneStats['purged_trims'];
 
-                // 1. Delete zero-price trims
-                $zeroPriceTrimsDeleted = Trim::where('price_egp', '<=', 0)->forceDelete();
-                $totalTrimsDeleted += $zeroPriceTrimsDeleted;
-                if ($zeroPriceTrimsDeleted > 0) {
-                    $this->info("Deleted {$zeroPriceTrimsDeleted} zero-price trims.");
+                if ($pruneStats['purged_vehicles'] > 0 || $pruneStats['purged_trims'] > 0) {
+                    $this->info("Purged {$pruneStats['purged_vehicles']} out-of-window vehicles and {$pruneStats['purged_trims']} trims.");
+                }
+                if ($pruneStats['soft_deleted_vehicles'] > 0 || $pruneStats['soft_deleted_trims'] > 0) {
+                    $this->warn("Deactivated & soft-deleted {$pruneStats['soft_deleted_vehicles']} out-of-window vehicles and {$pruneStats['soft_deleted_trims']} trims referenced by bookings.");
                 }
 
-                // 2. Target old or truly zero-price vehicles (preserve vehicles that still have priced inactive/trashed trims)
-                $vehicles = Vehicle::where('year', '<', 2025)
-                    ->orWhere(function ($query) {
-                        $query->where('starting_price_egp', '<=', 0)
-                            ->whereDoesntHave('allTrims', fn ($q) => $q->withTrashed()->where('price_egp', '>', 0));
-                    })
-                    ->get();
-                $vehicleIds = $vehicles->pluck('id')->toArray();
-
-                if (! empty($vehicleIds)) {
-                    // 3. Delete associated trims
-                    $associatedTrimsDeleted = Trim::whereIn('vehicle_id', $vehicleIds)->forceDelete();
-                    $totalTrimsDeleted += $associatedTrimsDeleted;
-                    if ($associatedTrimsDeleted > 0) {
-                        $this->info("Deleted {$associatedTrimsDeleted} trims associated with targeted vehicles.");
+                DB::transaction(function () use (&$totalTrimsDeleted, &$totalVehiclesDeleted): void {
+                    // 2. Delete zero-price trims not referenced by bookings
+                    $zeroPriceTrimIds = Trim::where('price_egp', '<=', 0)->pluck('id')->all();
+                    if (! empty($zeroPriceTrimIds)) {
+                        $bookedZeroIds = DB::table('bookings')->whereIn('trim_id', $zeroPriceTrimIds)->pluck('trim_id')->all();
+                        $deletableZeroIds = array_values(array_diff($zeroPriceTrimIds, $bookedZeroIds));
+                        if (! empty($deletableZeroIds)) {
+                            DB::table('favorites')->whereIn('trim_id', $deletableZeroIds)->delete();
+                            DB::table('compare_items')->whereIn('trim_id', $deletableZeroIds)->delete();
+                            DB::table('trims')->whereIn('suggested_comparison_trim_id', $deletableZeroIds)->update(['suggested_comparison_trim_id' => null]);
+                            $zeroPriceTrimsDeleted = Trim::whereIn('id', $deletableZeroIds)->forceDelete();
+                            $totalTrimsDeleted += $zeroPriceTrimsDeleted;
+                            if ($zeroPriceTrimsDeleted > 0) {
+                                $this->info("Deleted {$zeroPriceTrimsDeleted} zero-price trims.");
+                            }
+                        }
                     }
 
-                    // 4. Delete the targeted vehicles
-                    $vehiclesDeleted = Vehicle::whereIn('id', $vehicleIds)->forceDelete();
-                    $totalVehiclesDeleted += $vehiclesDeleted;
-                    if ($vehiclesDeleted > 0) {
-                        $this->info("Deleted {$vehiclesDeleted} targeted vehicles (year < 2025 or price <= 0).");
-                    }
-                }
+                    // 3. Target truly zero-price vehicles (preserve vehicles that still have priced inactive/trashed trims or bookings)
+                    $vehicles = Vehicle::where('starting_price_egp', '<=', 0)
+                        ->whereDoesntHave('allTrims', fn ($q) => $q->withTrashed()->where('price_egp', '>', 0))
+                        ->get();
+                    $vehicleIds = $vehicles->pluck('id')->all();
 
-                // 5. Clean truly orphaned vehicles (0 trims even including inactive/held/soft-deleted trims)
-                $orphanedVehicles = Vehicle::whereDoesntHave('allTrims', fn ($q) => $q->withTrashed())->get();
-                $orphanedIds = $orphanedVehicles->pluck('id')->toArray();
-                if (! empty($orphanedIds)) {
-                    $orphanedDeleted = Vehicle::whereIn('id', $orphanedIds)->forceDelete();
-                    $totalVehiclesDeleted += $orphanedDeleted;
-                    if ($orphanedDeleted > 0) {
-                        $this->info("Deleted {$orphanedDeleted} orphaned vehicles (0 trims).");
-                    }
-                }
+                    if (! empty($vehicleIds)) {
+                        $bookedVehicleIds = Trim::withTrashed()
+                            ->whereIn('vehicle_id', $vehicleIds)
+                            ->whereIn('id', DB::table('bookings')->select('trim_id'))
+                            ->pluck('vehicle_id')
+                            ->unique()
+                            ->all();
+                        $deletableVehicleIds = array_values(array_diff($vehicleIds, $bookedVehicleIds));
 
-                // 6. Output total counts
-                $this->info("Cleanup complete! Total deleted: {$totalVehiclesDeleted} vehicles, {$totalTrimsDeleted} trims.");
-            });
-        } catch (\Exception $e) {
+                        if (! empty($deletableVehicleIds)) {
+                            $trimIds = Trim::withTrashed()->whereIn('vehicle_id', $deletableVehicleIds)->pluck('id')->all();
+                            if (! empty($trimIds)) {
+                                DB::table('favorites')->whereIn('trim_id', $trimIds)->delete();
+                                DB::table('compare_items')->whereIn('trim_id', $trimIds)->delete();
+                                DB::table('trims')->whereIn('suggested_comparison_trim_id', $trimIds)->update(['suggested_comparison_trim_id' => null]);
+                                $associatedTrimsDeleted = Trim::withTrashed()->whereIn('id', $trimIds)->forceDelete();
+                                $totalTrimsDeleted += $associatedTrimsDeleted;
+                                if ($associatedTrimsDeleted > 0) {
+                                    $this->info("Deleted {$associatedTrimsDeleted} trims associated with zero-price vehicles.");
+                                }
+                            }
+
+                            $vehiclesDeleted = Vehicle::whereIn('id', $deletableVehicleIds)->forceDelete();
+                            $totalVehiclesDeleted += $vehiclesDeleted;
+                            if ($vehiclesDeleted > 0) {
+                                $this->info("Deleted {$vehiclesDeleted} zero-price vehicles.");
+                            }
+                        }
+                    }
+
+                    // 4. Clean truly orphaned vehicles (0 trims even including inactive/held/soft-deleted trims)
+                    $orphanedIds = Vehicle::whereDoesntHave('allTrims', fn ($q) => $q->withTrashed())
+                        ->pluck('id')
+                        ->all();
+                    if (! empty($orphanedIds)) {
+                        $orphanedDeleted = Vehicle::whereIn('id', $orphanedIds)->forceDelete();
+                        $totalVehiclesDeleted += $orphanedDeleted;
+                        if ($orphanedDeleted > 0) {
+                            $this->info("Deleted {$orphanedDeleted} orphaned vehicles (0 trims).");
+                        }
+                    }
+                });
+
+                $this->info("Cleanup complete! Total purged: {$totalVehiclesDeleted} vehicles, {$totalTrimsDeleted} trims.");
+            } finally {
+                CatalogEvents::resume();
+            }
+
+            CatalogEvents::broadcast('Catalog cleanup completed');
+
+            return self::SUCCESS;
+        } catch (\Throwable $e) {
             $this->error('An error occurred during cleanup: '.$e->getMessage());
+
+            return self::FAILURE;
         }
     }
 }

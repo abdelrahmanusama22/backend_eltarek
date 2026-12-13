@@ -127,6 +127,7 @@ class TrimForm
                             ->columnSpanFull(),
                     ]),
 
+                /*
                 Section::make('Highlights (أهم المواصفات السريعة)')
                     ->description('Promotional highlights shown as chips in mobile car card (e.g. Engine, Transmission, Safety).')
                     ->schema([
@@ -162,6 +163,7 @@ class TrimForm
                             ->collapsible()
                             ->columnSpanFull(),
                     ]),
+                */
 
                 Section::make('Detailed Specs (المواصفات التفصيلية)')
                     ->schema([
@@ -240,6 +242,7 @@ class TrimForm
                             ->columnSpanFull(),
                     ]),
 
+                /*
                 Section::make('Metrics (مؤشرات الأداء)')
                     ->schema([
                         Tabs::make('Metrics Tabs')
@@ -282,6 +285,7 @@ class TrimForm
                             ])
                             ->columnSpanFull(),
                     ]),
+                */
             ]);
     }
 }
