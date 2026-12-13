@@ -3,15 +3,12 @@
 namespace App\Filament\Resources\Trims\Tables;
 
 use App\Filament\Exports\TrimExporter;
-use App\Models\Trim;
 use App\Models\Vehicle;
-use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ExportAction;
-use Filament\Forms\Components\TextInput;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
@@ -19,7 +16,6 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
 
 class TrimsTable
 {
@@ -35,6 +31,10 @@ class TrimsTable
                     ->label('Model')
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('vehicle.year')
+                    ->label('Year')
+                    ->numeric()
+                    ->sortable(),
                 TextColumn::make('name')
                     ->label('Trim Name')
                     ->searchable(),
@@ -42,15 +42,6 @@ class TrimsTable
                     ->label('Official Price EGP')
                     ->numeric()
                     ->sortable(),
-                TextColumn::make('markup_percentage')
-                    ->label('Markup %')
-                    ->numeric()
-                    ->sortable(),
-                TextColumn::make('executive_price')
-                    ->label('Executive Price EGP')
-                    ->state(fn (Trim $record) => $record->executive_price)
-                    ->numeric()
-                    ->sortable(false),
                 IconColumn::make('is_on_hold')
                     ->label('Hold')
                     ->boolean(),
@@ -99,22 +90,6 @@ class TrimsTable
             ->bulkActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make(),
-                    BulkAction::make('updateMarkup')
-                        ->label('Update Markup %')
-                        ->icon('heroicon-o-currency-dollar')
-                        ->form([
-                            TextInput::make('markup_percentage')
-                                ->label('Markup Percentage (%)')
-                                ->numeric()
-                                ->required()
-                                ->default(5),
-                        ])
-                        ->action(function (Collection $records, array $data): void {
-                            foreach ($records as $record) {
-                                $record->update(['markup_percentage' => $data['markup_percentage']]);
-                            }
-                        })
-                        ->deselectRecordsAfterCompletion(),
                 ]),
             ])
             ->headerActions([

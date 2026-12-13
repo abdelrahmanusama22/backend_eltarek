@@ -42,8 +42,13 @@ class CleanupOldVehicles extends Command
                     $this->info("Deleted {$zeroPriceTrimsDeleted} zero-price trims.");
                 }
 
-                // 2. Target old or zero-price vehicles
-                $vehicles = Vehicle::where('year', '<', 2025)->orWhere('starting_price_egp', '<=', 0)->get();
+                // 2. Target old or truly zero-price vehicles (preserve vehicles that still have priced inactive/trashed trims)
+                $vehicles = Vehicle::where('year', '<', 2025)
+                    ->orWhere(function ($query) {
+                        $query->where('starting_price_egp', '<=', 0)
+                            ->whereDoesntHave('allTrims', fn ($q) => $q->withTrashed()->where('price_egp', '>', 0));
+                    })
+                    ->get();
                 $vehicleIds = $vehicles->pluck('id')->toArray();
 
                 if (! empty($vehicleIds)) {
@@ -62,8 +67,8 @@ class CleanupOldVehicles extends Command
                     }
                 }
 
-                // 5. Clean orphaned vehicles (vehicles with 0 trims)
-                $orphanedVehicles = Vehicle::doesntHave('trims')->get();
+                // 5. Clean truly orphaned vehicles (0 trims even including inactive/held/soft-deleted trims)
+                $orphanedVehicles = Vehicle::whereDoesntHave('allTrims', fn ($q) => $q->withTrashed())->get();
                 $orphanedIds = $orphanedVehicles->pluck('id')->toArray();
                 if (! empty($orphanedIds)) {
                     $orphanedDeleted = Vehicle::whereIn('id', $orphanedIds)->forceDelete();

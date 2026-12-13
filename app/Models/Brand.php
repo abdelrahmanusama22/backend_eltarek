@@ -14,7 +14,7 @@ class Brand extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['name', 'name_ar', 'tagline', 'tagline_ar', 'monogram', 'tier', 'logo_url', 'sort', 'active'];
+    protected $fillable = ['external_brand_id', 'name', 'name_ar', 'tagline', 'tagline_ar', 'monogram', 'tier', 'logo_url', 'sort', 'active'];
 
     protected $casts = ['active' => 'boolean'];
 

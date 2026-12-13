@@ -100,7 +100,7 @@ class CompareController extends ApiController
                 'name' => $t->vehicle->model,
                 'name_ar' => $t->vehicle->model_ar,
                 'year' => $t->vehicle->year,
-                'price_egp' => $t->executive_price,
+                'price_egp' => (int) $t->price_egp,
                 'image_url' => $t->vehicle->resolved_image_url,
             ]),
             'comparison' => $groups,
@@ -117,7 +117,7 @@ class CompareController extends ApiController
     /** POST /compare ??? server-side list for cross-device continuity. */
     public function add(Request $request): JsonResponse
     {
-        $request->validate(['trim_id' => ['required', 'integer', Rule::exists('trims', 'id')->where(fn ($query) => $query->where('active', true)->whereNull('deleted_at'))]]);
+        $request->validate(['trim_id' => ['required', 'integer', Rule::exists('trims', 'id')->where(fn ($query) => $query->where('active', true)->where('is_on_hold', false)->whereNull('deleted_at'))]]);
         if (! Trim::published()->whereKey($request->integer('trim_id'))->exists()) {
             return $this->fail('Trim is not available.', 422);
         }
@@ -188,7 +188,10 @@ class CompareController extends ApiController
                 ->join('trims', 'trims.id', '=', 'compare_items.trim_id')
                 ->join('vehicles', 'vehicles.id', '=', 'trims.vehicle_id')
                 ->where('compare_items.user_id', $user->id)
-                ->where('trims.active', true)->whereNull('trims.deleted_at')
+                ->where('trims.active', true)
+                ->where('trims.is_on_hold', false)
+                ->where('trims.price_egp', '>', 0)
+                ->whereNull('trims.deleted_at')
                 ->where('vehicles.active', true)->whereNull('vehicles.deleted_at')
                 ->orderBy('compare_items.created_at')
                 ->pluck('compare_items.trim_id');

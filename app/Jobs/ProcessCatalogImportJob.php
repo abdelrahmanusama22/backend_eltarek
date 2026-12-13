@@ -16,6 +16,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use OpenSpout\Reader\XLSX\Reader;
 
 class ProcessCatalogImportJob implements ShouldBeUnique, ShouldQueue
@@ -88,8 +89,8 @@ class ProcessCatalogImportJob implements ShouldBeUnique, ShouldQueue
                             }
                         }
 
-                        $brandName = trim((string) ($rowData['brand'] ?? ''));
-                        $modelName = trim((string) ($rowData['model'] ?? ''));
+                        $brandName = Str::squish((string) ($rowData['brand'] ?? ''));
+                        $modelName = Str::squish((string) ($rowData['model'] ?? ''));
                         $yearRaw = trim((string) ($rowData['year'] ?? ''));
 
                         $year = (int) preg_replace('/[^0-9]/', '', $yearRaw);
@@ -112,12 +113,12 @@ class ProcessCatalogImportJob implements ShouldBeUnique, ShouldQueue
                         }
 
                         // Trim Name could be in 'category' or 'trim' or derived from 'model sales code'
-                        $trimName = trim((string) ($rowData['category'] ?? $rowData['trim'] ?? ''));
+                        $trimName = Str::squish((string) ($rowData['category'] ?? $rowData['trim'] ?? ''));
                         if (! $trimName) {
-                            $salesCode = trim((string) ($rowData['model sales code'] ?? ''));
+                            $salesCode = Str::squish((string) ($rowData['model sales code'] ?? ''));
                             if ($salesCode) {
                                 $trimName = trim(str_replace([$brandName, $modelName, (string) $year, '- retail', '- Retail', 'Retail'], '', $salesCode));
-                                $trimName = trim($trimName, ' -');
+                                $trimName = Str::squish(trim($trimName, ' -'));
                             }
                         }
 
@@ -125,50 +126,60 @@ class ProcessCatalogImportJob implements ShouldBeUnique, ShouldQueue
                             $trimName = 'Standard';
                         }
 
-                        // 1. Upsert Brand
-                        $brand = Brand::firstOrCreate(
-                            ['name' => $brandName],
-                            ['name_ar' => '', 'active' => true, 'sort' => 0]
-                        );
+                        // 1. Upsert Brand (withTrashed + normalized)
+                        $brand = Brand::withTrashed()
+                            ->whereRaw('LOWER(TRIM(name)) = ?', [Str::lower($brandName)])
+                            ->first();
 
-                        // 2. Upsert Vehicle
-                        $vehicle = Vehicle::firstOrCreate(
-                            ['brand_id' => $brand->id, 'model' => $modelName, 'year' => $year],
-                            ['model_ar' => '', 'category' => 'Other', 'active' => true, 'sort' => 0, 'starting_price_egp' => 0]
-                        );
-
-                        if ($vehicle->wasRecentlyCreated) {
-                            $newVehiclesCount++;
+                        if (! $brand) {
+                            $brand = Brand::create([
+                                'name' => $brandName,
+                                'name_ar' => '',
+                                'active' => true,
+                                'sort' => 0,
+                            ]);
+                        } elseif ($brand->trashed()) {
+                            $brand->restore();
                         }
 
-                        // 3. Upsert Trim
+                        // 2. Upsert Vehicle (withTrashed + normalized)
+                        $vehicle = Vehicle::withTrashed()
+                            ->where('brand_id', $brand->id)
+                            ->where('year', $year)
+                            ->whereRaw('LOWER(TRIM(model)) = ?', [Str::lower($modelName)])
+                            ->first();
+
+                        if (! $vehicle) {
+                            $vehicle = Vehicle::create([
+                                'brand_id' => $brand->id,
+                                'model' => $modelName,
+                                'year' => $year,
+                                'model_ar' => '',
+                                'category' => 'Other',
+                                'active' => true,
+                                'sort' => 0,
+                                'starting_price_egp' => 0,
+                            ]);
+                            $newVehiclesCount++;
+                        } elseif ($vehicle->trashed()) {
+                            $vehicle->restore();
+                        }
+
+                        // 3. Upsert Trim (official price only — markup disabled)
                         $trimData = [
                             'active' => true,
+                            'markup_percentage' => 0.0,
                         ];
 
-                        if (isset($rowData['car id'])) {
-                            $trimData['legacy_car_id'] = $rowData['car id'];
+                        $carId = trim((string) ($rowData['car id'] ?? ''));
+                        if ($carId !== '') {
+                            $trimData['legacy_car_id'] = $carId;
                         }
 
                         // Pricing
                         if (in_array('price_egp', $this->selectedColumns)) {
                             $officialPrice = $rowData['official price'] ?? $rowData['السعر الرسمى'] ?? 0;
                             $trimData['price_egp'] = (int) preg_replace('/[^0-9]/', '', (string) $officialPrice);
-                        }
-
-                        if (in_array('markup_percentage', $this->selectedColumns)) {
-                            $officialPriceStr = $rowData['official price'] ?? $rowData['السعر الرسمى'] ?? 0;
-                            $executivePriceStr = $rowData['price +5%'] ?? $rowData['السعر + 5 %'] ?? 0;
-
-                            $officialPrice = (int) preg_replace('/[^0-9]/', '', (string) $officialPriceStr);
-                            $executivePrice = (int) preg_replace('/[^0-9]/', '', (string) $executivePriceStr);
-
-                            if ($officialPrice > 0 && $executivePrice > 0) {
-                                $markup = (($executivePrice - $officialPrice) / $officialPrice) * 100;
-                                $trimData['markup_percentage'] = round($markup, 2);
-                            } else {
-                                $trimData['markup_percentage'] = 5.00;
-                            }
                         }
 
                         if (in_array('total_price', $this->selectedColumns)) {
@@ -204,8 +215,22 @@ class ProcessCatalogImportJob implements ShouldBeUnique, ShouldQueue
                             $trimData['price_9pct'] = (int) preg_replace('/[^0-9]/', '', (string) $p9);
                         }
 
-                        $existingTrim = Trim::where('vehicle_id', $vehicle->id)->where('name', $trimName)->first();
+                        $existingTrim = null;
+                        if ($carId !== '') {
+                            $existingTrim = Trim::withTrashed()->where('legacy_car_id', $carId)->first();
+                        }
+                        if (! $existingTrim) {
+                            $targetNormalizedName = Str::lower($trimName);
+                            $existingTrim = Trim::withTrashed()
+                                ->where('vehicle_id', $vehicle->id)
+                                ->get()
+                                ->first(static fn (Trim $candidate): bool => Str::lower(Str::squish((string) $candidate->name)) === $targetNormalizedName);
+                        }
+
                         if ($existingTrim) {
+                            if ($existingTrim->trashed()) {
+                                $existingTrim->restore();
+                            }
                             $existingTrim->update($trimData);
                         } else {
                             $trimData['name_ar'] = '';

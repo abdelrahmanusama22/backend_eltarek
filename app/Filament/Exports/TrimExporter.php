@@ -23,9 +23,6 @@ class TrimExporter extends Exporter
             ExportColumn::make('name')->label('Trim Name'),
             ExportColumn::make('name_ar')->label('Trim Name AR'),
             ExportColumn::make('price_egp')->label('Official Price EGP'),
-            ExportColumn::make('executive_price')->label('Executive Price EGP')
-                ->state(fn (Trim $record) => $record->executive_price),
-            ExportColumn::make('markup_percentage')->label('Markup %'),
             ExportColumn::make('total_price')->label('Total Price EGP'),
             ExportColumn::make('booking_deposit')->label('Booking Deposit'),
             ExportColumn::make('zero_interest_price')->label('Zero Interest Price'),

@@ -172,7 +172,7 @@ class ProfileController extends ApiController
                 'trim_id' => $trim->id,
                 'name' => $trim->vehicle->model,
                 'name_ar' => $trim->vehicle->model_ar,
-                'price_egp' => $trim->executive_price,
+                'price_egp' => (int) $trim->price_egp,
                 'image_url' => $trim->vehicle->resolved_image_url,
             ],
         ));
