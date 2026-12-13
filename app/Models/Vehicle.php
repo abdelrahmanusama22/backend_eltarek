@@ -17,7 +17,7 @@ class Vehicle extends Model
     public $timestamps = false;
 
     protected $fillable = [
-        'brand_id', 'model', 'model_ar', 'year', 'category', 'starting_price_egp',
+        'brand_id', 'external_vehicle_key', 'model', 'model_ar', 'year', 'category', 'starting_price_egp',
         'image_url', 'engine_summary', 'monthly_from_egp', 'badge', 'sort', 'active',
     ];
 
@@ -32,15 +32,12 @@ class Vehicle extends Model
     protected static function booted()
     {
         static::saved(function () {
-            \Illuminate\Support\Facades\Cache::flush();
             CatalogEvents::broadcast();
         });
         static::deleted(function () {
-            \Illuminate\Support\Facades\Cache::flush();
             CatalogEvents::broadcast();
         });
         static::restored(function () {
-            \Illuminate\Support\Facades\Cache::flush();
             CatalogEvents::broadcast();
         });
     }
@@ -52,7 +49,16 @@ class Vehicle extends Model
 
     public function trims(): HasMany
     {
-        return $this->hasMany(Trim::class)->where('active', true)->where('price_egp', '>', 0)->orderBy('price_egp');
+        return $this->hasMany(Trim::class)
+            ->where('active', true)
+            ->where('is_on_hold', false)
+            ->where('price_egp', '>', 0)
+            ->orderBy('price_egp');
+    }
+
+    public function allTrims(): HasMany
+    {
+        return $this->hasMany(Trim::class);
     }
 
     /**

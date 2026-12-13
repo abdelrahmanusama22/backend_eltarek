@@ -157,7 +157,7 @@ class VehicleController extends ApiController
         return $this->ok(array_merge($trim->toApi(), [
             'name' => $displayName,
             'year' => $vehicle->year,
-            'availability' => 'available',
+            'availability' => $trim->is_on_hold ? 'on_hold' : 'available',
             'is_favorited' => $user !== null && $user->favorites()->whereKey($trim->id)->exists(),
             'suggested_comparison' => $rival ? [
                 'trim_id' => $rival->id,
@@ -196,7 +196,7 @@ class VehicleController extends ApiController
             'brand' => $vehicle->brand?->toApi() ?? ['id' => $vehicle->brand_id, 'name' => ''],
             'trims_count' => $vehicle->trims->count(),
             'primary_trim_id' => $vehicle->trims->first()?->id,
-            'availability' => 'available',
+            'availability' => $vehicle->trims->isNotEmpty() ? 'available' : 'unavailable',
             'trims' => $vehicle->trims->map->toApi()->toArray(),
         ]);
     }

@@ -65,7 +65,7 @@ class BrandsTable
                 Action::make('import')
                     ->label('Import / Update Catalog')
                     ->icon('heroicon-o-arrow-down-tray')
-                    ->url(fn () => TrimResource::getUrl('import')),
+                    ->url(fn () => TrimResource::getUrl('index')),
             ]);
     }
 }

@@ -2,8 +2,8 @@
 
 namespace App\Filament\Resources\Trims\Schemas;
 
+use App\Models\Vehicle;
 use Filament\Forms\Components\FileUpload;
-use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -14,6 +14,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
+use Illuminate\Database\Eloquent\Builder;
 
 class TrimForm
 {
@@ -24,7 +25,15 @@ class TrimForm
                 Section::make('Trim Details (تفاصيل الفئة)')
                     ->schema([
                         Select::make('vehicle_id')
-                            ->relationship('vehicle', 'model')
+                            ->label('Vehicle (Brand — Model — Year)')
+                            ->relationship(
+                                name: 'vehicle',
+                                titleAttribute: 'model',
+                                modifyQueryUsing: fn (Builder $query) => $query->with('brand')->orderByDesc('year')->orderBy('model'),
+                            )
+                            ->getOptionLabelFromRecordUsing(fn (Vehicle $record): string => trim(($record->brand?->name ?? 'Unknown').' '.$record->model.' ('.$record->year.')'))
+                            ->searchable(['model', 'model_ar', 'year'])
+                            ->preload()
                             ->required(),
                         TextInput::make('name')
                             ->label('Name (اسم الفئة انجليزي)')
@@ -44,15 +53,6 @@ class TrimForm
                                     $set('active', false);
                                 }
                             }),
-                        TextInput::make('markup_percentage')
-                            ->label('Markup Percentage (%)')
-                            ->numeric()
-                            ->default(5)
-                            ->suffix('%')
-                            ->helperText('Executive Price will be calculated automatically based on this %'),
-                        Placeholder::make('executive_price_display')
-                            ->label('Executive Price (Calculated)')
-                            ->content(fn ($record) => $record ? number_format($record->executive_price).' EGP' : '-'),
                         TextInput::make('total_price')
                             ->label('Total Price (إجمالى السعر)')
                             ->numeric()

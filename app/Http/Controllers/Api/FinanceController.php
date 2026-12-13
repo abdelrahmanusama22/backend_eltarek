@@ -25,7 +25,7 @@ class FinanceController extends ApiController
         ]);
 
         $trim = Trim::findOrFail($validated['trim_id']);
-        $vehiclePrice = $trim->executive_price;
+        $vehiclePrice = max(0, (int) $trim->price_egp);
         $rate = (float) ($config['interest_rate_percent'] ?? 0);
 
         $downPayment = (int) round($vehiclePrice * $validated['down_payment_percent'] / 100);
@@ -67,7 +67,8 @@ class FinanceController extends ApiController
         $maxPrice = (int) floor($maxLoan / (1 - $defaultDp / 100));
 
         $trim = isset($validated['trim_id']) ? Trim::find($validated['trim_id']) : null;
-        $eligible = $trim === null || $trim->executive_price <= $maxPrice;
+        $trimPrice = $trim ? max(0, (int) $trim->price_egp) : 0;
+        $eligible = $trim === null || $trimPrice <= $maxPrice;
 
         if (! $eligible) {
             return $this->ok([
@@ -79,7 +80,7 @@ class FinanceController extends ApiController
         }
 
         $estimated = $trim
-            ? (int) ceil($trim->executive_price * (1 - $defaultDp / 100) / ($config['default_duration_months'] ?? 60))
+            ? (int) ceil($trimPrice * (1 - $defaultDp / 100) / ($config['default_duration_months'] ?? 60))
             : null;
 
         return $this->ok([

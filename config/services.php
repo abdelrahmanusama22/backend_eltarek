@@ -67,4 +67,16 @@ return [
         'android_package' => env('APPLE_ANDROID_PACKAGE', 'com.eltarek.eltarek_mobile'),
     ],
 
+    'catalog_sync' => [
+        'url' => env('CATALOG_SYNC_URL', 'https://test.dfskegypt.com/api/export-catalog'),
+        'token' => env('CATALOG_EXPORT_API_TOKEN', ''),
+        'webhook_secret' => env('CATALOG_WEBHOOK_SECRET', ''),
+        'webhook_replay_window' => (int) env('CATALOG_WEBHOOK_REPLAY_WINDOW', 300),
+        'min_price_egp' => (int) env('CATALOG_SYNC_MIN_PRICE_EGP', 200000),
+        'excluded_years' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('CATALOG_SYNC_EXCLUDED_YEARS', '2020,2021,2022,2023,2024')),
+        ))),
+    ],
+
 ];

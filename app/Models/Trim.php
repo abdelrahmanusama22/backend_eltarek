@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Support\Facades\DB;
 
 class Trim extends Model
 {
@@ -17,7 +16,7 @@ class Trim extends Model
     public $timestamps = false;
 
     protected $fillable = [
-        'vehicle_id', 'legacy_car_id', 'name', 'name_ar', 'price_egp',
+        'vehicle_id', 'legacy_car_id', 'external_trim_key', 'last_synced_at', 'name', 'name_ar', 'price_egp',
         'original_price_egp', 'total_price', 'booking_deposit', 'zero_interest_price',
         'price_9pct', 'markup_percentage', 'is_on_hold', 'colors', 'financing_notes',
         'is_most_popular', 'subtitle', 'has_360_view', 'view_360_url',
@@ -36,11 +35,14 @@ class Trim extends Model
         'active' => 'boolean',
         'is_on_hold' => 'boolean',
         'markup_percentage' => 'float',
+        'last_synced_at' => 'datetime',
     ];
 
     public function scopePublished(Builder $query): Builder
     {
-        return $query->where('active', true)->where('price_egp', '>', 0)
+        return $query->where('active', true)
+            ->where('is_on_hold', false)
+            ->where('price_egp', '>', 0)
             ->whereHas('vehicle', fn (Builder $vehicle) => $vehicle->published());
     }
 
@@ -58,7 +60,9 @@ class Trim extends Model
                 if ($vehicle) {
                     $min = Trim::where('vehicle_id', $vehicle->id)
                         ->where('active', true)
-                        ->min(DB::raw('price_egp * (1 + COALESCE(markup_percentage, 5) / 100)'));
+                        ->where('is_on_hold', false)
+                        ->where('price_egp', '>', 0)
+                        ->min('price_egp');
                     $vehicle->updateQuietly(['starting_price_egp' => (int) ($min ?? 0)]);
                 }
             }
@@ -66,17 +70,14 @@ class Trim extends Model
 
         static::saved(function (Trim $trim) use ($updateVehiclePrice) {
             $updateVehiclePrice($trim);
-            \Illuminate\Support\Facades\Cache::flush();
             CatalogEvents::broadcast();
         });
         static::deleted(function (Trim $trim) use ($updateVehiclePrice) {
             $updateVehiclePrice($trim);
-            \Illuminate\Support\Facades\Cache::flush();
             CatalogEvents::broadcast();
         });
         static::restored(function (Trim $trim) use ($updateVehiclePrice) {
             $updateVehiclePrice($trim);
-            \Illuminate\Support\Facades\Cache::flush();
             CatalogEvents::broadcast();
         });
     }
@@ -113,8 +114,7 @@ class Trim extends Model
     }
 
     /**
-     * Computed executive price = official price × (1 + markup_percentage / 100)
-     * The markup_percentage is editable per trim from the dashboard.
+     * Official price only (markup disabled).
      */
     public function getExecutivePriceAttribute(): int
     {
@@ -123,13 +123,15 @@ class Trim extends Model
 
     public function toApi(): array
     {
+        $officialPrice = PricingService::executivePrice($this)->egp;
+
         return [
             'id' => $this->id,
             'vehicle_id' => $this->vehicle_id,
             'name' => $this->name,
             'name_ar' => $this->name_ar,
-            'price_egp' => $this->executive_price,
-            'official_price_egp' => $this->price_egp,
+            'price_egp' => $officialPrice,
+            'official_price_egp' => $officialPrice,
             'original_price_egp' => $this->original_price_egp,
             'is_most_popular' => $this->is_most_popular,
             'subtitle' => $this->subtitle,
@@ -140,9 +142,9 @@ class Trim extends Model
             'specs' => $this->specs,
             'metrics' => $this->metrics,
             'gallery' => $this->resolved_gallery,
-            // Pricing details from import
-            'markup_percentage' => $this->markup_percentage ?? 5.0,
-            'executive_price' => $this->executive_price,
+            // Pricing details (markup disabled — official price only)
+            'markup_percentage' => 0.0,
+            'executive_price' => $officialPrice,
             'total_price' => $this->total_price,
             'booking_deposit' => $this->booking_deposit,
             'zero_interest_price' => $this->zero_interest_price,

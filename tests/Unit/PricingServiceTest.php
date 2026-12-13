@@ -8,12 +8,14 @@ use PHPUnit\Framework\TestCase;
 
 class PricingServiceTest extends TestCase
 {
-    public function test_markup_and_discount_are_calculated_without_negative_money(): void
+    public function test_official_price_is_returned_without_markup_and_never_negative(): void
     {
-        $markup = new Trim(['price_egp' => 1_000_000, 'markup_percentage' => 5]);
-        $discount = new Trim(['price_egp' => 1_000_000, 'markup_percentage' => -4.5]);
+        $withMarkup = new Trim(['price_egp' => 1_000_000, 'markup_percentage' => 5]);
+        $withNegativeMarkup = new Trim(['price_egp' => 1_000_000, 'markup_percentage' => -4.5]);
+        $negativePrice = new Trim(['price_egp' => -500, 'markup_percentage' => 5]);
 
-        $this->assertSame(1_050_000, PricingService::executivePrice($markup)->egp);
-        $this->assertSame(955_000, PricingService::executivePrice($discount)->egp);
+        $this->assertSame(1_000_000, PricingService::executivePrice($withMarkup)->egp);
+        $this->assertSame(1_000_000, PricingService::executivePrice($withNegativeMarkup)->egp);
+        $this->assertSame(0, PricingService::executivePrice($negativePrice)->egp);
     }
 }

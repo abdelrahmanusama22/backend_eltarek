@@ -60,7 +60,6 @@ class CatalogImportPage extends Page implements HasForms
                             ->label('Columns to Import (Brand, Model, Trim Name, Year are always imported)')
                             ->options([
                                 'price_egp' => 'Official Price (السعر الرسمي)',
-                                'markup_percentage' => 'Markup % (نسبة السعر التنفيذي)',
                                 'total_price' => 'Total Price (إجمالى السعر)',
                                 'booking_deposit' => 'Booking Deposit (مقدم الحجز)',
                                 'is_on_hold' => 'HOLD Status',
@@ -73,7 +72,7 @@ class CatalogImportPage extends Page implements HasForms
                             ->gridDirection('row')
                             ->required()
                             ->default([
-                                'price_egp', 'markup_percentage', 'total_price', 'booking_deposit',
+                                'price_egp', 'total_price', 'booking_deposit',
                                 'is_on_hold', 'colors', 'financing_notes', 'zero_interest_price', 'price_9pct',
                             ]),
                     ]),
