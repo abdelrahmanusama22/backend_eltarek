@@ -430,4 +430,285 @@ class SpecsSyncTest extends TestCase
 
         $this->assertSame(1, Artisan::call('catalog:sync-specs'));
     }
+
+    public function test_push_specs_endpoint_enforces_token_authentication(): void
+    {
+        // Fail-closed 403 when token is not configured on backend
+        config(['services.specs_sync.token' => '']);
+        $this->postJson('/api/sync/specs', ['cars' => []])
+            ->assertStatus(403);
+
+        // Configure token
+        config(['services.specs_sync.token' => 'super-secret-push-token']);
+
+        // Missing token -> 401
+        $this->postJson('/api/sync/specs', ['cars' => []])
+            ->assertStatus(401);
+
+        // Invalid Bearer token -> 403
+        $this->withToken('wrong-token')
+            ->postJson('/api/sync/specs', ['cars' => []])
+            ->assertStatus(403);
+
+        // Invalid X-Specs-Export-Token -> 403
+        $this->withHeader('X-Specs-Export-Token', 'wrong-token')
+            ->postJson('/api/sync/specs', ['cars' => []])
+            ->assertStatus(403);
+
+        // Missing `cars` payload -> 422 when authenticated
+        $this->withToken('super-secret-push-token')
+            ->postJson('/api/sync/specs', [])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['cars']);
+
+        // Valid Authorization: Bearer token -> 200
+        $this->withToken('super-secret-push-token')
+            ->postJson('/api/sync/specs', ['cars' => []])
+            ->assertOk()
+            ->assertJsonPath('received', 0);
+
+        // Valid X-Specs-Export-Token header -> 200
+        $this->withHeader('X-Specs-Export-Token', 'super-secret-push-token')
+            ->postJson('/api/sync/specs', ['cars' => []])
+            ->assertOk()
+            ->assertJsonPath('received', 0);
+    }
+
+    public function test_push_specs_endpoint_updates_trims_supports_dry_run_preserves_custom_and_sales_fields(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 6, 15));
+
+        try {
+            config([
+                'services.specs_sync.token' => 'super-secret-push-token',
+                'services.specs_sync.translator_driver' => 'none',
+            ]);
+
+            $audi = Brand::create(['name' => 'Audi', 'name_ar' => 'أودي', 'active' => true]);
+
+            $vehicle2026 = Vehicle::create([
+                'brand_id' => $audi->id,
+                'model' => 'Q2',
+                'model_ar' => 'Q2',
+                'year' => 2026,
+                'category' => 'SUV',
+                'engine_summary' => '',
+                'starting_price_egp' => 2_400_000,
+                'active' => true,
+            ]);
+
+            $vehicle2024OutOfWindow = Vehicle::create([
+                'brand_id' => $audi->id,
+                'model' => 'Q2',
+                'model_ar' => 'Q2',
+                'year' => 2024,
+                'category' => 'SUV',
+                'engine_summary' => '',
+                'starting_price_egp' => 1_900_000,
+                'active' => true,
+            ]);
+
+            $trimCrm = Trim::create([
+                'vehicle_id' => $vehicle2026->id,
+                'external_trim_key' => 'crm:4072',
+                'legacy_car_id' => '4072',
+                'name' => 'Audi Q2 Sline - Retail 2026',
+                'name_ar' => 'أودي Q2 اس لاين',
+                'price_egp' => 2_400_000,
+                'active' => true,
+                'is_on_hold' => true,
+                'gallery' => ['trims/q2.jpg'],
+                'specs' => [
+                    'tech' => [
+                        'custom_tech' => [
+                            ['label' => 'VIP Package', 'label_ar' => 'باقة VIP', 'value' => 'Included'],
+                        ],
+                    ],
+                ],
+                'highlights' => [],
+                'metrics' => [],
+            ]);
+
+            $trimFlatFallback = Trim::create([
+                'vehicle_id' => $vehicle2026->id,
+                'external_trim_key' => null,
+                'legacy_car_id' => null,
+                'name' => 'Audi Q2 Advanced - Retail 2026',
+                'name_ar' => 'أودي Q2 ادفانسد',
+                'price_egp' => 2_250_000,
+                'active' => false,
+                'is_on_hold' => false,
+                'gallery' => [],
+                'specs' => [],
+                'highlights' => [],
+                'metrics' => [],
+            ]);
+
+            $trimOutOfWindow = Trim::create([
+                'vehicle_id' => $vehicle2024OutOfWindow->id,
+                'external_trim_key' => 'crm:1001',
+                'legacy_car_id' => '1001',
+                'name' => 'Audi Q2 Old 2024',
+                'name_ar' => 'أودي Q2 2024',
+                'price_egp' => 1_900_000,
+                'active' => true,
+                'is_on_hold' => false,
+                'gallery' => [],
+                'specs' => [],
+                'highlights' => [],
+                'metrics' => [],
+            ]);
+
+            $cars = [
+                // 1) Nested `/api/export-specs` shape matched by crm:{sku}
+                [
+                    'id' => 119,
+                    'sku' => '4072',
+                    'sales_code' => null,
+                    'brand_name' => 'Audi',
+                    'model' => 'Q2',
+                    'trim' => 'Audi Q2 Sline',
+                    'year' => 2026,
+                    'specs' => [
+                        'engine_capacity' => '1395',
+                        'cylinders_count' => '4',
+                        'power' => '150',
+                        'transmission_type' => 'ناقل حركة اتوماتيك 8 سرعات',
+                        'airbags_count' => '6',
+                        'abs_system' => 'yes',
+                        'brake_distribution' => 'yes',
+                    ],
+                ],
+                // 2) Flat raw CPS `Car` shape (`trims` + top-level spec columns) matched by fallback name
+                [
+                    'id' => 120,
+                    'sku' => '99999',
+                    'brand_name' => 'Audi',
+                    'model' => 'Q2',
+                    'trims' => 'Audi Q2 Advanced',
+                    'year' => 2026,
+                    'engine_capacity' => '1395',
+                    'power' => '150',
+                ],
+                // 3) Out-of-window year (2024 outside 2025-2027) -> must be skipped
+                [
+                    'id' => 121,
+                    'sku' => '1001',
+                    'brand_name' => 'Audi',
+                    'model' => 'Q2',
+                    'trim' => 'Audi Q2 Old 2024',
+                    'year' => 2024,
+                    'specs' => ['power' => '150'],
+                ],
+                // 4) Unmatched in-window car
+                [
+                    'id' => 122,
+                    'sku' => '88888',
+                    'brand_name' => 'GhostBrand',
+                    'model' => 'Unknown',
+                    'trim' => 'Base',
+                    'year' => 2026,
+                    'specs' => ['power' => '100'],
+                ],
+            ];
+
+            Event::fake([CatalogUpdated::class]);
+
+            // A) dry_run: true -> zero DB writes, zero broadcasts
+            $this->withToken('super-secret-push-token')
+                ->postJson('/api/sync/specs', [
+                    'cars' => $cars,
+                    'dry_run' => true,
+                ])
+                ->assertOk()
+                ->assertJson([
+                    'dry_run' => true,
+                    'window' => ['min' => 2025, 'max' => 2027],
+                    'received' => 4,
+                    'matched' => 2,
+                    'updated' => 2,
+                    'unchanged' => 0,
+                    'unmatched' => 1,
+                    'skipped_empty_specs' => 0,
+                    'skipped_out_of_window' => 1,
+                    'engine_summaries_backfilled' => 1,
+                ]);
+
+            $trimCrm->refresh();
+            $vehicle2026->refresh();
+            $this->assertArrayNotHasKey('engine', $trimCrm->specs['tech'] ?? []);
+            $this->assertSame('', $vehicle2026->engine_summary);
+            Event::assertNotDispatched(CatalogUpdated::class);
+
+            // B) Live push -> persists specs, preserves manual rows & Sales Portal fields, 1 broadcast
+            $this->withToken('super-secret-push-token')
+                ->postJson('/api/sync/specs', [
+                    'cars' => $cars,
+                    'dry_run' => false,
+                ])
+                ->assertOk()
+                ->assertJson([
+                    'dry_run' => false,
+                    'window' => ['min' => 2025, 'max' => 2027],
+                    'received' => 4,
+                    'matched' => 2,
+                    'updated' => 2,
+                    'unchanged' => 0,
+                    'unmatched' => 1,
+                    'skipped_empty_specs' => 0,
+                    'skipped_out_of_window' => 1,
+                    'engine_summaries_backfilled' => 1,
+                ]);
+
+            $trimCrm->refresh();
+            $trimFlatFallback->refresh();
+            $trimOutOfWindow->refresh();
+            $vehicle2026->refresh();
+
+            // Updated specs (bilingual)
+            $this->assertSame('1395 cc (4 Cylinders)', $trimCrm->specs['tech']['engine']);
+            $this->assertSame('1395 سي سي (4 سلندر)', $trimCrm->specs['tech']['engine_ar']);
+            $this->assertSame('150 HP', $trimCrm->specs['tech']['hp']);
+            $this->assertSame('6 Airbags', $trimCrm->specs['safety']['airbags']);
+            $this->assertSame('150 HP', $trimFlatFallback->specs['tech']['hp']);
+
+            // Preserved admin manual row & Sales Portal fields
+            $this->assertCount(1, collect($trimCrm->specs['tech']['custom_tech'])->where('label', 'VIP Package'));
+            $this->assertSame(2_400_000, $trimCrm->price_egp);
+            $this->assertTrue($trimCrm->active);
+            $this->assertTrue($trimCrm->is_on_hold);
+            $this->assertSame(['trims/q2.jpg'], $trimCrm->gallery);
+            $this->assertSame('أودي Q2 اس لاين', $trimCrm->name_ar);
+            $this->assertFalse($trimFlatFallback->active); // untouched
+
+            // Out-of-window trim untouched
+            $this->assertSame([], $trimOutOfWindow->specs);
+
+            // Engine summary backfilled
+            $this->assertSame('1.4L • 150 HP • 8-Speed Automatic', $vehicle2026->engine_summary);
+
+            // Single broadcast with 'Specs synced'
+            Event::assertDispatchedTimes(CatalogUpdated::class, 1);
+            Event::assertDispatched(CatalogUpdated::class, fn (CatalogUpdated $e): bool => $e->message === 'Specs synced');
+
+            // C) Second identical push is idempotent (0 updates, 0 broadcasts)
+            Event::fake([CatalogUpdated::class]);
+            $this->withToken('super-secret-push-token')
+                ->postJson('/api/sync/specs', ['cars' => $cars])
+                ->assertOk()
+                ->assertJson([
+                    'dry_run' => false,
+                    'received' => 4,
+                    'matched' => 2,
+                    'updated' => 0,
+                    'unchanged' => 2,
+                    'unmatched' => 1,
+                    'skipped_out_of_window' => 1,
+                    'engine_summaries_backfilled' => 0,
+                ]);
+            Event::assertNotDispatched(CatalogUpdated::class);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
 }
