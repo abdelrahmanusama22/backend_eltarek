@@ -77,4 +77,11 @@ return [
         'year_window_future' => max(0, (int) env('CATALOG_SYNC_YEAR_WINDOW_FUTURE', 1)),
     ],
 
+    'specs_sync' => [
+        'url' => env('SPECS_SYNC_URL', 'http://192.168.202.157:8082/api/export-specs'),
+        'token' => env('SPECS_EXPORT_API_TOKEN', ''),
+        'translator_driver' => env('SPECS_TRANSLATOR_DRIVER', 'google_free'),
+        'translator_timeout' => max(1, (int) env('SPECS_TRANSLATOR_TIMEOUT', 5)),
+    ],
+
 ];
