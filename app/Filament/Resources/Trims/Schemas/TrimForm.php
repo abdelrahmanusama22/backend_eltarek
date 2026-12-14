@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Trims\Schemas;
 
 use App\Models\Vehicle;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -176,16 +177,21 @@ class TrimForm
                                                 TextInput::make('specs.tech.engine')->label('Engine')->default(null),
                                                 TextInput::make('specs.tech.hp')->label('Horsepower')->default(null),
                                                 TextInput::make('specs.tech.transmission')->label('Transmission')->default(null),
+                                                Hidden::make('specs.tech.engine_ar'),
+                                                Hidden::make('specs.tech.hp_ar'),
+                                                Hidden::make('specs.tech.transmission_ar'),
                                             ])->columns(3),
                                         Repeater::make('specs.tech.custom_tech')
                                             ->label('Custom Tech Specs')
                                             ->defaultItems(0)
                                             ->schema([
+                                                Hidden::make('source_key'),
                                                 TextInput::make('label')->required(),
                                                 TextInput::make('label_ar')->required(),
                                                 TextInput::make('value')->required(),
+                                                TextInput::make('value_ar')->label('Value AR'),
                                             ])
-                                            ->columns(3),
+                                            ->columns(2),
                                     ]),
                                 Tab::make('Safety (أمان)')
                                     ->schema([
@@ -193,16 +199,20 @@ class TrimForm
                                             ->schema([
                                                 TextInput::make('specs.safety.airbags')->label('Airbags')->default(null),
                                                 TextInput::make('specs.safety.abs_ebd')->label('ABS & EBD')->default(null),
+                                                Hidden::make('specs.safety.airbags_ar'),
+                                                Hidden::make('specs.safety.abs_ebd_ar'),
                                             ])->columns(2),
                                         Repeater::make('specs.safety.custom_safety')
                                             ->label('Custom Safety Specs')
                                             ->defaultItems(0)
                                             ->schema([
+                                                Hidden::make('source_key'),
                                                 TextInput::make('label')->required(),
                                                 TextInput::make('label_ar')->required(),
                                                 TextInput::make('value')->required(),
+                                                TextInput::make('value_ar')->label('Value AR'),
                                             ])
-                                            ->columns(3),
+                                            ->columns(2),
                                     ]),
                                 Tab::make('Interior (مقصورة)')
                                     ->schema([
@@ -210,16 +220,20 @@ class TrimForm
                                             ->schema([
                                                 TextInput::make('specs.interior.seats_material')->label('Seats Material')->default(null),
                                                 TextInput::make('specs.interior.screen_size')->label('Screen Size')->default(null),
+                                                Hidden::make('specs.interior.seats_material_ar'),
+                                                Hidden::make('specs.interior.screen_size_ar'),
                                             ])->columns(2),
                                         Repeater::make('specs.interior.custom_interior')
                                             ->label('Custom Interior Specs')
                                             ->defaultItems(0)
                                             ->schema([
+                                                Hidden::make('source_key'),
                                                 TextInput::make('label')->required(),
                                                 TextInput::make('label_ar')->required(),
                                                 TextInput::make('value')->required(),
+                                                TextInput::make('value_ar')->label('Value AR'),
                                             ])
-                                            ->columns(3),
+                                            ->columns(2),
                                     ]),
                                 Tab::make('Exterior (خارجي)')
                                     ->schema([
@@ -227,16 +241,20 @@ class TrimForm
                                             ->schema([
                                                 TextInput::make('specs.exterior.wheels_size')->label('Wheels Size')->default(null),
                                                 TextInput::make('specs.exterior.sunroof')->label('Sunroof')->default(null),
+                                                Hidden::make('specs.exterior.wheels_size_ar'),
+                                                Hidden::make('specs.exterior.sunroof_ar'),
                                             ])->columns(2),
                                         Repeater::make('specs.exterior.custom_exterior')
                                             ->label('Custom Exterior Specs')
                                             ->defaultItems(0)
                                             ->schema([
+                                                Hidden::make('source_key'),
                                                 TextInput::make('label')->required(),
                                                 TextInput::make('label_ar')->required(),
                                                 TextInput::make('value')->required(),
+                                                TextInput::make('value_ar')->label('Value AR'),
                                             ])
-                                            ->columns(3),
+                                            ->columns(2),
                                     ]),
                             ])
                             ->columnSpanFull(),
