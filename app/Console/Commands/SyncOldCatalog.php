@@ -185,12 +185,13 @@ class SyncOldCatalog extends Command
                                 }, 3);
                             });
 
-                            // Full reconciliation: deactivate synced trims missing from this valid payload
+                            // Full reconciliation: deactivate synced trims missing from this valid payload (respecting manual overrides)
                             $seenKeys = array_keys($seenExternalTrimKeys);
                             if (! empty($seenKeys)) {
                                 $staleTrims = Trim::whereNotNull('external_trim_key')
                                     ->whereNotIn('external_trim_key', $seenKeys)
                                     ->where('active', true)
+                                    ->where('active_manual_override', false)
                                     ->get(['id', 'vehicle_id']);
 
                                 if ($staleTrims->isNotEmpty()) {
@@ -601,16 +602,21 @@ class SyncOldCatalog extends Command
             ];
         }
 
-        // UPDATE: strictly sync-owned fields only — NEVER overwrite curated fields!
+        // UPDATE: strictly sync-owned fields only — NEVER overwrite curated fields or manual active overrides!
         $wasActive = (bool) $trim->active;
         $previousVehicleId = $trim->vehicle_id !== $vehicle->id ? (int) $trim->vehicle_id : null;
 
         $updates = [
             'external_trim_key' => $externalTrimKey,
             'price_egp' => $priceEgp,
-            'active' => $effectiveActive,
             'last_synced_at' => $syncTimestamp,
         ];
+
+        if (! $trim->active_manual_override) {
+            $updates['active'] = $effectiveActive;
+        }
+
+        $resultingActive = $trim->active_manual_override ? $wasActive : $effectiveActive;
 
         if ($crmId !== null) {
             $updates['legacy_car_id'] = $crmId;
@@ -637,7 +643,7 @@ class SyncOldCatalog extends Command
 
         $trim->update($updates);
 
-        if ($trim->trashed() && $effectiveActive) {
+        if ($trim->trashed() && $resultingActive) {
             $trim->restore();
         }
 
@@ -646,7 +652,7 @@ class SyncOldCatalog extends Command
             'vehicle_id' => (int) $trim->vehicle_id,
             'previous_vehicle_id' => $previousVehicleId,
             'action' => 'updated',
-            'deactivated' => $wasActive && ! $effectiveActive,
+            'deactivated' => $wasActive && ! $resultingActive,
         ];
     }
 
