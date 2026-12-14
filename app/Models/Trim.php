@@ -20,6 +20,7 @@ class Trim extends Model
         'specs' => '[]',
         'metrics' => '[]',
         'gallery' => '[]',
+        'active_manual_override' => false,
     ];
 
     protected $fillable = [
@@ -28,7 +29,7 @@ class Trim extends Model
         'price_9pct', 'markup_percentage', 'is_on_hold', 'colors', 'financing_notes',
         'is_most_popular', 'subtitle', 'has_360_view', 'view_360_url',
         'suggested_comparison_trim_id', 'highlights', 'specs', 'metrics', 'gallery',
-        'in_test_drive_fleet', 'fleet_sort', 'active',
+        'in_test_drive_fleet', 'fleet_sort', 'active', 'active_manual_override',
     ];
 
     protected $casts = [
@@ -40,6 +41,7 @@ class Trim extends Model
         'has_360_view' => 'boolean',
         'in_test_drive_fleet' => 'boolean',
         'active' => 'boolean',
+        'active_manual_override' => 'boolean',
         'is_on_hold' => 'boolean',
         'markup_percentage' => 'float',
         'last_synced_at' => 'datetime',
@@ -56,6 +58,16 @@ class Trim extends Model
     protected static function booted()
     {
         static::saving(function (Trim $trim) {
+            if (
+                $trim->exists
+                && ! CatalogEvents::isSuppressed()
+                && $trim->isDirty('active')
+                && ! $trim->isDirty('active_manual_override')
+                && (bool) $trim->active !== (bool) $trim->getOriginal('active')
+            ) {
+                $trim->active_manual_override = true;
+            }
+
             if ($trim->price_egp <= 0) {
                 $trim->active = false;
             }
@@ -92,6 +104,51 @@ class Trim extends Model
     public function vehicle(): BelongsTo
     {
         return $this->belongsTo(Vehicle::class);
+    }
+
+    /**
+     * Check whether this trim (or a provided specs array) contains any non-empty spec values
+     * in `tech`, `safety`, `interior`, or `exterior`.
+     */
+    public function hasSpecs(?array $specs = null): bool
+    {
+        return self::specsNotEmpty($specs ?? $this->specs);
+    }
+
+    /**
+     * Determine whether a specs payload has any non-empty value across the 4 standard sections.
+     */
+    public static function specsNotEmpty(mixed $specs): bool
+    {
+        if (! is_array($specs) || empty($specs)) {
+            return false;
+        }
+
+        foreach (['tech', 'safety', 'interior', 'exterior'] as $sectionKey) {
+            $section = $specs[$sectionKey] ?? null;
+            if (! is_array($section) || empty($section)) {
+                continue;
+            }
+
+            foreach ($section as $value) {
+                if (is_array($value)) {
+                    foreach ($value as $item) {
+                        if (is_array($item)) {
+                            $itemVal = $item['value'] ?? $item['value_ar'] ?? null;
+                            if ((is_string($itemVal) && trim($itemVal) !== '') || is_numeric($itemVal)) {
+                                return true;
+                            }
+                        } elseif ((is_string($item) && trim($item) !== '') || is_numeric($item)) {
+                            return true;
+                        }
+                    }
+                } elseif ((is_string($value) && trim($value) !== '') || is_numeric($value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public function getResolvedGalleryAttribute(): array

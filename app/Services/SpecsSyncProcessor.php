@@ -31,6 +31,9 @@ class SpecsSyncProcessor
      *     unmatched: int,
      *     skipped_empty_specs: int,
      *     skipped_out_of_window: int,
+     *     active_updated: int,
+     *     activated: int,
+     *     deactivated: int,
      *     engine_summaries_backfilled: int,
      *     match_by_crm_key: int,
      *     match_by_legacy_id: int,
@@ -54,6 +57,9 @@ class SpecsSyncProcessor
             'unmatched' => 0,
             'skipped_empty_specs' => 0,
             'skipped_out_of_window' => 0,
+            'active_updated' => 0,
+            'activated' => 0,
+            'deactivated' => 0,
             'engine_summaries_backfilled' => 0,
             'match_by_crm_key' => 0,
             'match_by_legacy_id' => 0,
@@ -74,11 +80,12 @@ class SpecsSyncProcessor
 
         $indexes = $this->buildLookupIndexes($trims);
         $backfilledVehicleIds = [];
+        $activeChangedVehicleIds = [];
 
         CatalogEvents::suppress();
         try {
-            Trim::withoutEvents(function () use ($cars, $indexes, $dryRun, $minYear, $maxYear, &$stats, &$backfilledVehicleIds): void {
-                Vehicle::withoutEvents(function () use ($cars, $indexes, $dryRun, $minYear, $maxYear, &$stats, &$backfilledVehicleIds): void {
+            Trim::withoutEvents(function () use ($cars, $indexes, $dryRun, $minYear, $maxYear, &$stats, &$backfilledVehicleIds, &$activeChangedVehicleIds): void {
+                Vehicle::withoutEvents(function () use ($cars, $indexes, $dryRun, $minYear, $maxYear, &$stats, &$backfilledVehicleIds, &$activeChangedVehicleIds): void {
                     foreach ($cars as $item) {
                         if (! is_array($item)) {
                             $stats['unmatched']++;
@@ -113,20 +120,47 @@ class SpecsSyncProcessor
                         $existingSpecs = is_array($trim->specs) ? $trim->specs : [];
                         $mappedSpecs = $this->mapper->map($rawSpecs, $existingSpecs);
 
+                        $specsChanged = false;
                         if ($mappedSpecs === null) {
                             $stats['skipped_empty_specs']++;
                         } elseif ($mappedSpecs === $existingSpecs) {
                             $stats['unchanged']++;
                         } else {
-                            if (! $dryRun) {
-                                // Strictly update ONLY `specs` — never touch pricing, active, is_on_hold, gallery, or name_ar.
-                                $trim->specs = $mappedSpecs;
-                                $trim->save();
+                            $specsChanged = true;
+                            $stats['updated']++;
+                        }
+
+                        // Auto-manage `active` based on whether the trim has specs, respecting manual admin overrides.
+                        $resultingSpecs = $mappedSpecs ?? $existingSpecs;
+                        $hasSpecs = $trim->hasSpecs($resultingSpecs);
+                        $activeChanged = ! $trim->active_manual_override && ((bool) $trim->active !== $hasSpecs);
+
+                        if ($activeChanged) {
+                            $stats['active_updated']++;
+                            if ($hasSpecs) {
+                                $stats['activated']++;
                             } else {
-                                // Keep in-memory state consistent if multiple source rows point to the same trim during dry-run.
+                                $stats['deactivated']++;
+                            }
+                        }
+
+                        if ($specsChanged || $activeChanged) {
+                            if ($specsChanged) {
                                 $trim->specs = $mappedSpecs;
                             }
-                            $stats['updated']++;
+                            if ($activeChanged) {
+                                $trim->active = $hasSpecs;
+                            }
+
+                            if (! $dryRun) {
+                                // Strictly update ONLY `specs` (and auto-managed `active` when not manually overridden).
+                                // Never touch price_egp, is_on_hold, gallery, name_ar, or active_manual_override.
+                                $trim->save();
+
+                                if ($activeChanged && $trim->vehicle_id) {
+                                    $activeChangedVehicleIds[(int) $trim->vehicle_id] = true;
+                                }
+                            }
                         }
 
                         // Backfill vehicles.engine_summary ONLY when currently blank.
@@ -147,13 +181,29 @@ class SpecsSyncProcessor
                             }
                         }
                     }
+
+                    // Keep vehicles.starting_price_egp accurate when trim active flags changed.
+                    if (! $dryRun && ! empty($activeChangedVehicleIds)) {
+                        foreach (array_keys($activeChangedVehicleIds) as $vehicleId) {
+                            $vehicleToRefresh = Vehicle::find($vehicleId);
+                            if ($vehicleToRefresh) {
+                                $minOfficialPrice = (int) (Trim::where('vehicle_id', $vehicleToRefresh->id)
+                                    ->where('active', true)
+                                    ->where('is_on_hold', false)
+                                    ->where('price_egp', '>', 0)
+                                    ->min('price_egp') ?? 0);
+
+                                $vehicleToRefresh->updateQuietly(['starting_price_egp' => $minOfficialPrice]);
+                            }
+                        }
+                    }
                 });
             });
         } finally {
             CatalogEvents::resume();
         }
 
-        if (! $dryRun && ($stats['updated'] > 0 || $stats['engine_summaries_backfilled'] > 0)) {
+        if (! $dryRun && ($stats['updated'] > 0 || $stats['active_updated'] > 0 || $stats['engine_summaries_backfilled'] > 0)) {
             CatalogEvents::broadcast('Specs synced');
         }
 

@@ -58,9 +58,7 @@ class ConsumerProtectionSpecsMapper
         $this->pushIfPresent($syncedTechCustom, 'fuel_consumption', 'Fuel Consumption', 'استهلاك الوقود', $this->formatFuelConsumption($rawSpecs['fuel_consumption'] ?? null), $mappedAny);
         $this->pushIfPresent($syncedTechCustom, 'fuel_tank_capacity', 'Fuel Tank Capacity', 'سعة خزان الوقود', $this->formatLiters($rawSpecs['fuel_tank_capacity'] ?? null), $mappedAny);
         $this->pushIfPresent($syncedTechCustom, 'warranty_duration', 'Warranty', 'مدة الضمان', $this->translator->translateWarrantyDuration($rawSpecs['warranty_duration'] ?? null), $mappedAny);
-        $this->pushIfPresent($syncedTechCustom, 'warranty_provider', 'Warranty Provider', 'منفذ الضمان', $this->translator->translatePhrase($rawSpecs['warranty_provider'] ?? null), $mappedAny);
         $this->pushIfPresent($syncedTechCustom, 'origin_country', 'Country of Origin', 'بلد المنشأ', $this->translator->translateCountry($rawSpecs['origin_country'] ?? null), $mappedAny);
-        $this->pushIfPresent($syncedTechCustom, 'importer', 'Authorized Importer', 'الوكيل المستورد', $this->translator->translatePhrase($rawSpecs['importer'] ?? null), $mappedAny);
 
         $tech['custom_tech'] = $this->mergeCustomItems($tech['custom_tech'], $syncedTechCustom);
 

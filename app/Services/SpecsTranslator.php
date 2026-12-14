@@ -10,6 +10,12 @@ use Throwable;
 
 class SpecsTranslator
 {
+    /** @var array<string, array{en: string, ar: string}>|null */
+    private static ?array $normalizedPhraseMap = null;
+
+    /** @var array<string, array{en: string, ar: string}>|null */
+    private static ?array $normalizedCountryMap = null;
+
     /** @var array<string, array{en: string, ar: string}> */
     private const COUNTRY_DICTIONARY = [
         'مصر' => ['en' => 'Egypt', 'ar' => 'مصر'],
@@ -120,6 +126,40 @@ class SpecsTranslator
         'يوجد ( زجاج كهرباء أمامى )' => ['en' => 'Front Only', 'ar' => 'أمامي فقط'],
 
         // Lighting
+        'ليد اماميه وخلفيه' => ['en' => 'Front & Rear LED', 'ar' => 'ليد أمامية وخلفية'],
+        'ليد اماميه و خلفيه' => ['en' => 'Front & Rear LED', 'ar' => 'ليد أمامية وخلفية'],
+        'ليد امامي وخلفي' => ['en' => 'Front & Rear LED', 'ar' => 'ليد أمامي وخلفي'],
+        'ليد امامي و خلفي' => ['en' => 'Front & Rear LED', 'ar' => 'ليد أمامي وخلفي'],
+        'اماميه وخلفيه ليد' => ['en' => 'Front & Rear LED', 'ar' => 'أمامية وخلفية ليد'],
+        'اماميه و خلفيه ليد' => ['en' => 'Front & Rear LED', 'ar' => 'أمامية وخلفية ليد'],
+        'امامي وخلفي ليد' => ['en' => 'Front & Rear LED', 'ar' => 'أمامي وخلفي ليد'],
+        'امامي و خلفي ليد' => ['en' => 'Front & Rear LED', 'ar' => 'أمامي وخلفي ليد'],
+        'اضاءه ليد اماميه وخلفيه' => ['en' => 'Front & Rear LED', 'ar' => 'إضاءة ليد أمامية وخلفية'],
+        'اضاءه اماميه وخلفيه ليد' => ['en' => 'Front & Rear LED', 'ar' => 'إضاءة أمامية وخلفية ليد'],
+        'ليد اماميه' => ['en' => 'Front LED', 'ar' => 'ليد أمامية'],
+        'ليد امامي' => ['en' => 'Front LED', 'ar' => 'ليد أمامي'],
+        'اماميه ليد' => ['en' => 'Front LED', 'ar' => 'أمامية ليد'],
+        'امامي ليد' => ['en' => 'Front LED', 'ar' => 'أمامي ليد'],
+        'ليد خلفيه' => ['en' => 'Rear LED', 'ar' => 'ليد خلفية'],
+        'ليد خلفي' => ['en' => 'Rear LED', 'ar' => 'ليد خلفي'],
+        'خلفيه ليد' => ['en' => 'Rear LED', 'ar' => 'خلفية ليد'],
+        'خلفي ليد' => ['en' => 'Rear LED', 'ar' => 'خلفي ليد'],
+        'ليد نهاري' => ['en' => 'LED Daytime Running Lights', 'ar' => 'ليد نهاري'],
+        'ليد نهاريه' => ['en' => 'LED Daytime Running Lights', 'ar' => 'ليد نهارية'],
+        'اضاءه نهاريه ليد' => ['en' => 'LED Daytime Running Lights', 'ar' => 'إضاءة نهارية LED'],
+        'اضاءه ليد نهاريه' => ['en' => 'LED Daytime Running Lights', 'ar' => 'إضاءة LED نهارية'],
+        'نهاريه ليد' => ['en' => 'LED Daytime Running Lights', 'ar' => 'نهارية LED'],
+        'ماتريكس ليد' => ['en' => 'Matrix LED', 'ar' => 'ماتريكس LED'],
+        'اضاءه ماتريكس ليد' => ['en' => 'Matrix LED', 'ar' => 'إضاءة ماتريكس LED'],
+        'ليد' => ['en' => 'LED', 'ar' => 'LED'],
+        'اضاءه ليد' => ['en' => 'LED', 'ar' => 'إضاءة LED'],
+        'هالوجين' => ['en' => 'Halogen', 'ar' => 'هالوجين'],
+        'هلوجين' => ['en' => 'Halogen', 'ar' => 'هالوجين'],
+        'اضاءه هالوجين' => ['en' => 'Halogen', 'ar' => 'إضاءة هالوجين'],
+        'زينون' => ['en' => 'Xenon', 'ar' => 'زينون'],
+        'اضاءه زينون' => ['en' => 'Xenon', 'ar' => 'إضاءة زينون'],
+        'ليزر' => ['en' => 'Laser', 'ar' => 'ليزر'],
+        'اضاءه ليزر' => ['en' => 'Laser', 'ar' => 'إضاءة ليزر'],
         'إضاءة أمامية led / إضاءة خلفية led' => ['en' => 'LED Headlights & Taillights', 'ar' => 'إضاءة أمامية وخلفية LED'],
         'إضاءة أمامية زينون / إضاءة خلفية led' => ['en' => 'Xenon Headlights / LED Taillights', 'ar' => 'إضاءة أمامية زينون / خلفية LED'],
         'إضاءة أمامية هالوجين / إضاءة خلفية عادية' => ['en' => 'Halogen Headlights & Standard Taillights', 'ar' => 'إضاءة أمامية هالوجين / خلفية عادية'],
@@ -139,6 +179,29 @@ class SpecsTranslator
         'سنسور إضاءه + تحكم ذكي بالاضاءه العاليه + led' => ['en' => 'Auto LED with Adaptive High Beam', 'ar' => 'إضاءة LED ذكية مع حساس إضاءة'],
         'اضاءة هلوجين' => ['en' => 'Halogen', 'ar' => 'هالوجين'],
         'إضاءة أمامية matrix led hd 50k / إضاءة خلفية led' => ['en' => 'Matrix LED HD Headlights / LED Taillights', 'ar' => 'إضاءة أمامية Matrix LED HD / خلفية LED'],
+
+        // Common Interior & Exterior Terms
+        'جلد' => ['en' => 'Leather', 'ar' => 'جلد'],
+        'قماش' => ['en' => 'Fabric', 'ar' => 'قماش'],
+        'جلد طبيعي' => ['en' => 'Genuine Leather', 'ar' => 'جلد طبيعي'],
+        'جلد صناعي' => ['en' => 'Leatherette', 'ar' => 'جلد صناعي'],
+        'جلد وقماش' => ['en' => 'Leather & Fabric', 'ar' => 'جلد وقماش'],
+        'جلد و قماش' => ['en' => 'Leather & Fabric', 'ar' => 'جلد وقماش'],
+        'فتحه سقف' => ['en' => 'Sunroof', 'ar' => 'فتحة سقف'],
+        'فتحه سقف بانوراما' => ['en' => 'Panoramic Sunroof', 'ar' => 'فتحة سقف بانوراما'],
+        'سقف بانوراما' => ['en' => 'Panoramic Roof', 'ar' => 'سقف بانوراما'],
+        'حساسات اماميه وخلفيه' => ['en' => 'Front & Rear Sensors', 'ar' => 'حساسات أمامية وخلفية'],
+        'حساسات اماميه و خلفيه' => ['en' => 'Front & Rear Sensors', 'ar' => 'حساسات أمامية وخلفية'],
+        'حساسات خلفيه' => ['en' => 'Rear Sensors', 'ar' => 'حساسات خلفية'],
+        'حساسات ركن' => ['en' => 'Parking Sensors', 'ar' => 'حساسات ركن'],
+        'حساسات ركن خلفيه' => ['en' => 'Rear Parking Sensors', 'ar' => 'حساسات ركن خلفية'],
+        'حساسات ركن اماميه وخلفيه' => ['en' => 'Front & Rear Parking Sensors', 'ar' => 'حساسات ركن أمامية وخلفية'],
+        'مثبت سرعه' => ['en' => 'Cruise Control', 'ar' => 'مثبت سرعة'],
+        'شاحن لاسلكي' => ['en' => 'Wireless Charger', 'ar' => 'شاحن لاسلكي'],
+        'مرايات كهرباء' => ['en' => 'Power Mirrors', 'ar' => 'مرايات كهرباء'],
+        'مرايات ضم كهرباء' => ['en' => 'Power Folding Mirrors', 'ar' => 'مرايات ضم كهرباء'],
+        'دخول بدون مفتاح' => ['en' => 'Keyless Entry', 'ar' => 'دخول بدون مفتاح'],
+        'تشغيل بدون مفتاح' => ['en' => 'Keyless Start', 'ar' => 'تشغيل بدون مفتاح'],
 
         // Audio & Accessories
         'نظام صوتيات bose' => ['en' => 'BOSE Audio System', 'ar' => 'نظام صوتيات BOSE'],
@@ -461,10 +524,10 @@ class SpecsTranslator
         $enParts = [];
         $arParts = [];
         foreach ($parts as $part) {
-            $key = Str::lower($part);
-            if (isset(self::COUNTRY_DICTIONARY[$key])) {
-                $enParts[] = self::COUNTRY_DICTIONARY[$key]['en'];
-                $arParts[] = self::COUNTRY_DICTIONARY[$key]['ar'];
+            $matched = $this->lookupCountry($part);
+            if ($matched !== null) {
+                $enParts[] = $matched['en'];
+                $arParts[] = $matched['ar'];
             } else {
                 $translated = $this->translatePhrase($part);
                 if ($translated !== null) {
@@ -568,14 +631,15 @@ class SpecsTranslator
         }
 
         $clean = Str::squish((string) $value);
-        $lower = Str::lower($clean);
 
-        if (isset(self::PHRASE_DICTIONARY[$lower])) {
-            return self::PHRASE_DICTIONARY[$lower];
+        $phraseMatch = $this->lookupPhrase($clean);
+        if ($phraseMatch !== null) {
+            return $phraseMatch;
         }
 
-        if (isset(self::COUNTRY_DICTIONARY[$lower])) {
-            return self::COUNTRY_DICTIONARY[$lower];
+        $countryMatch = $this->lookupCountry($clean);
+        if ($countryMatch !== null) {
+            return $countryMatch;
         }
 
         $hasArabic = preg_match('/\p{Arabic}/u', $clean) === 1;
@@ -603,6 +667,74 @@ class SpecsTranslator
             'en' => $this->fallbackTranslate($clean, 'auto', 'en'),
             'ar' => $this->fallbackTranslate($clean, 'auto', 'ar'),
         ];
+    }
+
+    /**
+     * Normalize Arabic text for reliable dictionary lookups across spelling variations:
+     * - أ / إ / آ / ٱ -> ا
+     * - ة -> ه
+     * - ى -> ي
+     * - strip Arabic diacritics & tatweel, lowercase, and collapse spaces
+     */
+    public function normalizeArabicKey(string $value): string
+    {
+        $normalized = Str::lower(Str::squish($value));
+        $normalized = preg_replace('/[\x{064B}-\x{065F}\x{0670}\x{0640}]/u', '', $normalized) ?? $normalized;
+        $normalized = str_replace(['أ', 'إ', 'آ', 'ٱ'], 'ا', $normalized);
+        $normalized = str_replace('ة', 'ه', $normalized);
+        $normalized = str_replace('ى', 'ي', $normalized);
+
+        return Str::squish($normalized);
+    }
+
+    /**
+     * @return array{en: string, ar: string}|null
+     */
+    private function lookupPhrase(string $value): ?array
+    {
+        $lower = Str::lower($value);
+        if (isset(self::PHRASE_DICTIONARY[$lower])) {
+            return self::PHRASE_DICTIONARY[$lower];
+        }
+
+        if (self::$normalizedPhraseMap === null) {
+            self::$normalizedPhraseMap = [];
+            foreach (self::PHRASE_DICTIONARY as $key => $pair) {
+                $normKey = $this->normalizeArabicKey($key);
+                if (! isset(self::$normalizedPhraseMap[$normKey])) {
+                    self::$normalizedPhraseMap[$normKey] = $pair;
+                }
+            }
+        }
+
+        $norm = $this->normalizeArabicKey($value);
+
+        return self::$normalizedPhraseMap[$norm] ?? null;
+    }
+
+    /**
+     * @return array{en: string, ar: string}|null
+     */
+    private function lookupCountry(string $value): ?array
+    {
+        $lower = Str::lower($value);
+        if (isset(self::COUNTRY_DICTIONARY[$lower])) {
+            return self::COUNTRY_DICTIONARY[$lower];
+        }
+
+        if (self::$normalizedCountryMap === null) {
+            self::$normalizedCountryMap = [];
+            foreach (self::COUNTRY_DICTIONARY as $key => $pair) {
+                $normKey = $this->normalizeArabicKey($key);
+                if (! isset(self::$normalizedCountryMap[$normKey])) {
+                    self::$normalizedCountryMap[$normKey] = $pair;
+                }
+            }
+        }
+
+        $norm = $this->normalizeArabicKey($value);
+
+        return self::$normalizedCountryMap[$norm] ?? null;
     }
 
     private function fallbackTranslate(string $text, string $sourceLang, string $targetLang): string

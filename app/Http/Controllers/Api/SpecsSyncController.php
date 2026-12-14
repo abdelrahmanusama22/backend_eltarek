@@ -35,6 +35,8 @@ class SpecsSyncController extends Controller
             'unmatched' => $result['unmatched'],
             'skipped_empty_specs' => $result['skipped_empty_specs'],
             'skipped_out_of_window' => $result['skipped_out_of_window'],
+            'activated' => $result['activated'],
+            'deactivated' => $result['deactivated'],
             'engine_summaries_backfilled' => $result['engine_summaries_backfilled'],
         ]);
     }
